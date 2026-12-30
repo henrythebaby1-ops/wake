@@ -1,4 +1,4 @@
-const V = 'wake-f9f4c9f03e33', FILES = ["./", "walk.bin", "web/app.webmanifest", "web/icons/192.png", "web/icons/512.png", "web/icons/apple.png", "web/icons/maskable.png", "web/logo.svg", "web/vendor/three-LICENSE", "web/vendor/three.core.min.js", "web/vendor/three.module.min.js", "web/viewer.css", "web/viewer.js"]
+const V = 'wake-fc85abb5f1a9', FILES = ["./", "walk.bin", "web/app.webmanifest", "web/icons/192.png", "web/icons/512.png", "web/icons/apple.png", "web/icons/maskable.png", "web/logo.svg", "web/vendor/three-LICENSE", "web/vendor/three.core.min.js", "web/vendor/three.module.min.js", "web/viewer.css", "web/viewer.js"]
 
 // Keeps the demo working offline. The network comes first, so updates show at once.
 addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => skipWaiting())))

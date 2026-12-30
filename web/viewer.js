@@ -212,7 +212,7 @@ function govern(ms) {
   gov.avg += (ms - gov.avg) * .06; gov.sum += ms; gov.k++
   if (gov.avg > gov.goal && gov.slow + ms > 250) {                              // did the last cut help at all?
     const mean = gov.sum / gov.k; gov.vain = gov.was && mean > gov.was * .93 ? gov.vain + 1 : 0; gov.was = mean; gov.sum = gov.k = 0
-    if (gov.vain >= 3) { gov.goal = Math.min(mean * 1.12, 40); gov.q = 1; gov.vain = gov.was = gov.slow = 0; gov.avg = mean; return }   // a 30 or 50 Hz display: keep the detail
+    if (gov.vain >= 3) { gov.goal = Math.min(mean * 1.12, 40); setTimeout(() => gov.goal = 18.6, 60000); gov.q = 1; gov.vain = gov.was = gov.slow = 0; gov.avg = mean; return }   // a 30 or 50 Hz display: keep the detail
   }
   if (gov.avg > gov.goal) { gov.slow += ms; gov.calm = 0; if (gov.slow > 250) { gov.q = Math.max(.12, gov.q * .82); gov.slow = 0; gov.wait = Math.min(gov.wait * 1.6, 40); gov.avg = 16.7 } }
   else { gov.slow = 0; gov.calm += ms / 1000; if (gov.calm > gov.wait && gov.q < 1) { gov.q = Math.min(1, gov.q * 1.12); gov.calm = 0 } }
