@@ -56,12 +56,14 @@ function open() {
   const code = [...crypto.getRandomValues(new Uint32Array(8))].map(v => LETTERS[v % LETTERS.length]).join(''), p = peer = new Peer('wake-screen-' + code, { config: ICE })
   p.on('open', () => { const link = location.href.split(/[?#]/)[0] + '#' + code; $('mine').textContent = code.slice(0, 4) + ' ' + code.slice(4); $('where').textContent = 'On your phone, open ' + link.replace(/^https?:\/\//, '').replace(/#.*/, '') + ' or scan the picture.'
     const q = qrcode(0, 'M'); q.addData(link); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`; $('qr').src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><path d="${d}"/></svg>`); $('qr').hidden = false; count() })
-  p.on('connection', c => c.on('open', () => { if (viewers.size >= 4) { c.send('full'); return setTimeout(() => c.close(), 500) } const v = { conn: c }; viewers.set(c.connectionId, v); const gone = () => { v.call?.close(); viewers.delete(c.connectionId); if (peer) count() }; c.on('close', gone); c.on('error', gone); c.on('iceStateChanged', s => ['failed', 'closed'].includes(s) && gone()); if (stream) send(v); else c.send('wait'); count() }))
+  p.on('connection', c => c.on('open', () => { if (viewers.size >= 4) { c.send('full'); return setTimeout(() => c.close(), 500) } const v = { conn: c, seen: Date.now() }; viewers.set(c.connectionId, v); const gone = () => { v.call?.close(); viewers.delete(c.connectionId); if (peer) count() }; v.gone = gone; c.on('data', () => v.seen = Date.now()); c.on('close', gone); c.on('error', gone); c.on('iceStateChanged', s => ['failed', 'closed'].includes(s) && gone()); if (stream) send(v); else c.send('wait'); count() }))
   p.on('disconnected', () => setTimeout(() => peer === p && !p.destroyed && p.reconnect(), 1500))
   p.on('error', e => { if (e.type === 'unavailable-id') { p.destroy(); open() } else if (e.type !== 'peer-unavailable') tell('The pairing service can’t be reached. Check your internet.', true) })
 }
+// both sides say hello every two seconds, so a phone that was locked or changed network is noticed and can come back
+setInterval(() => { for (const v of [...viewers.values()]) if (Date.now() - v.seen > 9000) { v.gone(); v.conn.close() } else if (v.conn.open) v.conn.send('hi') }, 2000)
 async function choose() {
-  let s; try { s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } }, audio: false }) } catch (e) { if (!stream) count(); if (e.name !== 'NotAllowedError' || /system/i.test(e.message)) tell('Your computer blocked it. On a Mac, allow your browser in System Settings, Privacy & Security, Screen Recording.', true); return }
+  let s; try { s = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: { ideal: 30 } }, audio: false, monitorTypeSurfaces: 'include' }) } catch (e) { if (!stream) count(); if (e.name !== 'NotAllowedError' || /system/i.test(e.message)) tell('Your computer blocked it. On a Mac, allow your browser in System Settings, Privacy & Security, Screen Recording.', true); return }
   if (!peer) return s.getTracks().forEach(t => t.stop()); stream?.getTracks().forEach(t => t.stop()); stream = s; const t = s.getVideoTracks()[0]; t.contentHint = 'detail'; t.onended = () => { if (stream !== s) return; stream = null; for (const v of viewers.values()) { v.call?.close(); v.call = null; v.conn.send('wait') } count() }
   for (const v of viewers.values()) send(v); count(); awake()
 }
@@ -69,12 +71,13 @@ $('choose').onclick = choose
 $('stop').onclick = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; for (const v of viewers.values()) v.conn.close(); viewers.clear(); peer?.destroy(); peer = null; lamp?.release?.(); $('mine').textContent = '···· ····'; $('qr').hidden = true; page('pick'); $('host').focus() }
 
 // ---- the phone
-let link = null, tries = 0, timer = 0, call = null
+let link = null, last = '', heard = 0, tries = 0, timer = 0, call = null
 $('watch').onclick = () => { page('joining'); $('code').focus() }
 $('form').onsubmit = e => { e.preventDefault(); const c = tidy($('code').value); if (c.length !== 8) return $('note').textContent = 'The code has 8 letters and numbers.'; tries = 0; $('code').blur(); join(c) }
+setInterval(() => { if (!link?.open) return; link.send('hi'); if (Date.now() - heard > 8000) { $('note').textContent = 'Reconnecting'; join(last) } }, 2000)
 function join(code) {
-  clearTimeout(timer); quit(); $('note').textContent = 'Connecting'; const p = peer = new Peer({ config: ICE }), again = m => { if (peer !== p) return; if (++tries > 5) { quit(); show(false); $('note').textContent = m } else { clearTimeout(timer); timer = setTimeout(() => join(code), 1500) } }
-  p.on('open', () => { link = p.connect('wake-screen-' + code, { reliable: true }); timer = setTimeout(() => again('Can’t reach the computer. Put both on the same Wi‑Fi and try again.'), 10000); link.on('open', () => { clearTimeout(timer); tries = 0; if ($('screen').hidden) $('note').textContent = 'Connected. Waiting for the screen.' }); link.on('data', d => { if (d === 'full') { quit(); $('note').textContent = 'Four devices are already watching.' } else if (d === 'wait') { show(false); $('note').textContent = 'Connected. On the computer, choose what to share.' } }); link.on('close', () => { if (peer === p) { show(false); quit(); $('note').textContent = 'The computer stopped sharing.' } }) })
+  last = code;   clearTimeout(timer); quit(); $('note').textContent = 'Connecting'; const p = peer = new Peer({ config: ICE }), again = m => { if (peer !== p) return; if (++tries > 5) { quit(); show(false); $('note').textContent = m } else { clearTimeout(timer); timer = setTimeout(() => join(code), 1500) } }
+  p.on('open', () => { link = p.connect('wake-screen-' + code, { reliable: true }); timer = setTimeout(() => again('Can’t reach the computer. Put both on the same Wi‑Fi and try again.'), 10000); link.on('open', () => { clearTimeout(timer); tries = 0; heard = Date.now(); if ($('screen').hidden) $('note').textContent = 'Connected. Waiting for the screen.' }); link.on('data', d => { heard = Date.now(); if (d === 'full') { quit(); $('note').textContent = 'Four devices are already watching.' } else if (d === 'wait') { show(false); $('note').textContent = 'Connected. On the computer, choose what to share.' } }); link.on('close', () => { if (peer === p) { show(false); quit(); $('note').textContent = 'The computer stopped sharing.' } }) })
   p.on('call', c => { if (c.peer !== link?.peer) return c.close(); call = c; c.answer(); c.on('stream', s => { if (call !== c) return; $('screen').srcObject = s; $('screen').play().catch(() => {}); show(true); awake() }) })
   p.on('error', e => e.type === 'peer-unavailable' ? (quit(), show(false), $('note').textContent = 'No screen is shared with that code. Check it and try again.') : again('The pairing service can’t be reached. Check your internet.'))
 }
@@ -83,7 +86,7 @@ let idle; const wake = () => { $('bar').classList.remove('away'); clearTimeout(i
 function show(on) { $('screen').hidden = $('bar').hidden = !on; $('joining').hidden = on; if (on) wake(); else { $('screen').srcObject = null; lamp?.release?.() } }
 $('screen').onclick = wake; $('bar').addEventListener('focusin', wake); $('leave').onclick = () => { quit(); show(false); page('joining'); $('note').textContent = '' }
 $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('screen').requestFullscreen ? $('screen').requestFullscreen() : $('screen').webkitEnterFullscreen?.()
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (stream || !$('screen').hidden)) awake() })
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && last && peer && Date.now() - heard > 5000) join(last); if (document.visibilityState === 'visible' && (stream || !$('screen').hidden)) awake() })
 const h = tidy(location.hash.slice(1)); if (h.length === 8) { page('joining'); $('code').value = h.slice(0, 4) + ' ' + h.slice(4); join(h) }
 </script>
 </html>
