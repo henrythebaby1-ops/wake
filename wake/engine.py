@@ -8,6 +8,8 @@
 
 Each keyframe stores points in its own camera frame and one 4x4 similarity M (world <- keyframe).
 """
+import copy
+import queue
 import json
 import threading
 import time
@@ -19,6 +21,7 @@ import mlx.core as mx
 import numpy as np
 import psutil
 
+from . import fuse
 from .model import CACHE, MODELS, Model
 
 LONG, SHORT = 640, 480                      # tracking image size
@@ -164,7 +167,7 @@ class Engine:
             self.phi, self.turns, self.device, self.track, self.latest, self.request = None, [], None, None, None, False
             self.state, self.lost, self.path = "waiting", 0, []
             self.recent = deque(maxlen=60); self.tried = set()     # the last few seconds of video, to catch up from
-            self.loops, self.last_loop, self.spin, self.misses, self.sharp, self.points = 0, -99, 0, 0, 0., 0; self.recall = None
+            self.loops, self.last_loop, self.spin, self.misses, self.sharp, self.points = 0, -99, 0, 0, 0., 0; self.recall = None; self.finished, self.done_at, self.asked = None, 0, False; self.best, self.fine = False, {}
         self.emit("reset", {})
 
     def set_model(self, key):
@@ -603,10 +606,88 @@ class Engine:
         """Recognise earlier places in the background so mapping never waits for it."""
         while self.running:
             job, self.recall = self.recall, None
-            if job is None: time.sleep(.05); continue
+            if job is None:
+                if self.due():
+                    try:
+                        epoch = self.epoch
+                        for f in self.finishing():
+                            if epoch != self.epoch: break           # the world was erased meanwhile
+                            self.emit("finishing", dict(f=round(f, 2), what=self.doing))
+                        self.emit("finishing", dict(f=None, ok=True))
+                    except Exception: traceback.print_exc(); self.emit("finishing", dict(f=None))
+                time.sleep(.05); continue
             try: self._close_loop(*job)
             except Exception: traceback.print_exc()
             time.sleep(.25)
+
+    # finishing ----------------------------------------------------------
+    def due(self):
+        """Time to fuse everything into one surface: asked for, or the phone has stopped and there is something new."""
+        idle = self.arrive and time.time() - self.arrive[-1] > 3
+        return len(self.kfs) >= 2 and (self.asked or (idle and len(self.kfs) - self.done_at >= min(3, len(self.kfs))))
+
+    doing, detail = None, 2.4
+
+    def _measure(self, kfs, epoch):
+        """"Best" quality: VGGT measures every keyframe again, five photos at a time. Waits whenever the phone is filming."""
+        from . import depth
+        if not depth.ready():
+            self.doing = "get"; box = queue.Queue()
+
+            def get():
+                try: depth.fetch(box.put); box.put(None)
+                except Exception as e: box.put(e)
+            threading.Thread(target=get, daemon=True).start()
+            while (f := box.get()) is not None:
+                if isinstance(f, Exception): raise f
+                yield f
+        self.doing = "best"; todo = [k for k in kfs if k.id not in self.fine]; net = depth.Depth() if todo else None
+        for i in range(0, len(todo), 5):
+            while self.arrive and time.time() - self.arrive[-1] < 2 and epoch == self.epoch: time.sleep(.2)
+            if epoch != self.epoch: return
+            at = kfs.index(todo[i]); some = todo[i:i + 5]; some = some if len(some) == 5 else kfs[max(0, min(at, len(kfs) - 5)):][:5]
+            w, h = depth.SIZE if some[0].wh[0] >= some[0].wh[1] else depth.SIZE[::-1]
+            z, _ = net(np.stack([cv2.resize(cv2.imdecode(np.asarray(k.jpg), 1), (w, h), interpolation=cv2.INTER_AREA)[..., ::-1] for k in some]))
+            for k, d in zip(some, z): self.fine[k.id] = d.astype(np.float32)
+            yield min(1., (i + 5) / len(todo))
+
+    def finishing(self, detail=None, most=45000):
+        detail = detail or self.detail
+        with self.lock: kfs, epoch, best = [copy.copy(k) for k in self.kfs], self.epoch, self.best
+        self.done_at, self.asked, self.doing = len(kfs), False, None
+        if best:
+            try: yield from self._measure(kfs, epoch)
+            except Exception:
+                if epoch == self.epoch: self.best = False
+                raise
+            finally: self.doing = None
+            if epoch != self.epoch: return
+            for k in kfs:
+                if k.id not in self.fine: continue
+                h, w = k.pts.shape[:2]; z = cv2.resize(self.fine[k.id], (w, h), interpolation=cv2.INTER_LINEAR); m = k.ok_at(w, h) & (k.pts[..., 2] > 0)
+                if m.sum() < 50: continue
+                z = z * np.median(k.pts[..., 2][m] / z[m]); x, y = np.meshgrid((np.arange(w) + .5) * k.wh[0] / w - k.wh[0] / 2, (np.arange(h) + .5) * k.wh[1] / h - k.wh[1] / 2); k.pts = np.stack([x / k.f * z, y / k.f * z, z], -1).astype(np.float32)
+        steps = fuse.align(kfs); M = None
+        try:
+            while True: yield .3 * next(steps)
+        except StopIteration as e: M = e.value
+        if M is not None:
+            with self.lock:
+                if epoch != self.epoch: return
+                after = M[-1] @ np.linalg.inv(self.kfs[len(kfs) - 1].M)      # whatever was mapped meanwhile comes along
+                for i, k in enumerate(self.kfs): k.set_pose(M[i] if i < len(kfs) else after @ k.M)
+                for i, k in enumerate(kfs): k.M, k._w = M[i], None
+                self.path = [k.M[:3, 3].tolist() for k in self.kfs]; poses = [(k.id, k.M.copy()) for k in self.kfs]
+            self.emit("poses", dict(poses=poses, path=list(self.path), loop=None))
+        steps = fuse.finish(kfs, detail=detail, most=most)
+        try:
+            while True: yield .3 + .7 * next(steps)
+        except StopIteration as e: skin, grid = e.value
+        with self.lock:
+            if epoch != self.epoch: return
+            veil = [(k.id, np.packbits(grid.knows(k.world()), bitorder="little")) for k in kfs if len(k.shown)] if skin else []
+            self.finished = dict(skin=skin, veil=veil, best=best)
+        self.emit("finished", self.finished)
 
     def _close_loop(self, kf, fr, feat, f, epoch):
         if epoch != self.epoch or kf.id < 14 or kf.id - self.last_loop < 4 or kf.desc is None: return

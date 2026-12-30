@@ -32,6 +32,8 @@ The Mac app isn't notarized by Apple, so macOS blocks the first opening. Open it
 
 **Replay**: walk through it again from any moment, with the camera picture and the sound, while you look around freely. The world builds up again as the phone saw it. Play it at half, double or four times the speed. Mapping carries on in the meantime. The recording lives in the open page and is gone when you close or reload it, unless you press **Save world**, which puts it in the file.
 
+**Realistic**: when the phone stops for a few seconds, Wake lines all its photos up with each other, fuses their depth into one continuous surface, and lays the sharpest photo over each part of it. The live points are replaced when it is ready (about 25 s after a 46 m walk on an M1, and about 30 s for a 20 s walk on the website). Press **Realistic** to switch between the two. The Mac version also has **Best quality** in **Details**: a second, much larger model measures every view again first. That takes a few minutes, and its first use downloads 3.8 GB.
+
 The viewer also has a **map** you can pin places on, **GPS** with 3D arrows to a pin on both the computer and the phone, and **Save world** and **Open world**. GPS here means guidance inside the mapped place. It doesn't use satellites, and its distances are estimates.
 
 `./stay-awake.command` keeps a Mac awake for three hours.
@@ -84,6 +86,25 @@ Measured on an M1 with 16 GB. "Update" is one new view: encode plus decode, on i
 
 StreamVGGT's memory is the reason it is not in the app: it grows with every frame. Base and full see fewer views per second, so they lose track more easily. Walk more slowly with them.
 
+### Larger models, for the finished surface
+
+These see several photos at once. They are too slow for live use on an M1, so they were tested for measuring the depth again afterwards. Depth error is on the rendered corridor.
+
+| Model | Result |
+|---|---|
+| **VGGT-1B**, ported to MLX | 0.7% depth error against 2.6% for DuneMASt3R small. 3 GB. This is **Best quality**. |
+| MapAnything | 2.2 to 2.4% depth error, 7 GB. Its finished surface was no better than Wake's own. Not used. |
+| MASt3R-SLAM | Its idea of moving all views together until they agree is used here, written new for Wake and working with any of the models. |
+| VGGT-Ω, Argus | Not tested: the weights need an accepted agreement. |
+| CUT3R, TTT3R, MUSt3R | Not tested: the official weights could not be downloaded in reasonable time. |
+| S-MUSt3R, QuantVGGT, Spann3R | Not tested: no public code found, made for NVIDIA cards, and not tried. |
+
+| Finished surface on the 46 m walk | Typical error | One in ten is worse than |
+|---|---|---|
+| Fused, before lining up the views | 6.0 cm | 17 cm |
+| **Realistic** | 4.7 cm | 10 cm |
+| **Best quality** | 3.1 cm | 9 cm |
+
 **Fast** and **Base HD** are the small and base models at a lower and a higher picture size. The table's accuracy numbers come from an earlier test scene.
 
 With the small model on a rendered 46 m walk through a gallery corridor, where the true path is known:
@@ -108,6 +129,7 @@ Run them yourself:
 
 - `wake/engine.py` follows the camera on every frame with corner tracking, and asks the network for depth a few times a second. Each view keeps only surface that no earlier view covered. Recognised places correct the drift.
 - `wake/model.py` runs DuneMASt3R and MASt3R through [mlx-mast3r](https://github.com/Aedelon/mlx-mast3r). The base decoder is paired with the encoder it was trained with, because the published pairing gives noise.
+- `wake/fuse.py` makes the finished surface: it lines the views up, fuses their depth in a sparse voxel grid, and picks a photo for every part. `wake/depth.py` is VGGT's depth network in MLX.
 - `wake/server.py` serves the viewer to this Mac only, and the camera page to the phone behind a random key.
 - `wake/web/` is the viewer and the camera page. Points are drawn as small discs lying on their surface.
 
@@ -130,6 +152,6 @@ The check makes mistakes in both directions, so look at what people share before
 
 ## Licences
 
-The model weights download from their authors and are not in this repository. The models are **CC BY-NC-SA 4.0: non-commercial use only**. [MASt3R](https://github.com/naver/mast3r) and [DUNE](https://github.com/naver/dune) are by Naver Labs Europe, mlx-mast3r is Apache-2.0. three.js, PeerJS and CLIP are MIT, and the picture check's other model, [vit-base-nsfw-detector](https://huggingface.co/AdamCodd/vit-base-nsfw-detector), is Apache-2.0. Street pictures belong to their Panoramax contributors, who are named in the viewer.
+The model weights download from their authors and are not in this repository. [VGGT-1B](https://huggingface.co/facebook/VGGT-1B) by Meta is **CC BY-NC 4.0**, the other models are **CC BY-NC-SA 4.0: non-commercial use only**. [MASt3R](https://github.com/naver/mast3r) and [DUNE](https://github.com/naver/dune) are by Naver Labs Europe, mlx-mast3r is Apache-2.0. three.js, PeerJS and CLIP are MIT, and the picture check's other model, [vit-base-nsfw-detector](https://huggingface.co/AdamCodd/vit-base-nsfw-detector), is Apache-2.0. Street pictures belong to their Panoramax contributors, who are named in the viewer.
 
 The website serves browser versions of the small and base models under the same non-commercial licence.

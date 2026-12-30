@@ -25,10 +25,20 @@ def chunk_message(kf, hidden=None):
                      r50=float(np.median(r)) if n else 0), q.tobytes(), c.tobytes(), d.tobytes(), photo)
 
 
+def finish_messages(p):
+    """The finished surface: which points it replaces, then one patch of triangles per photo."""
+    for i, bits in p["veil"]: yield pack(dict(type="veil", id=i, n=len(bits)), bits.tobytes())
+    for i, v, d, f in p["skin"]:
+        lo = v.min(0); size = np.maximum(v.max(0) - lo, 1e-6); n = len(v); q = np.zeros((n, 4), np.uint16); q[:, :3] = np.round((v - lo) / size * 65535); c = np.ascontiguousarray(d); wide = n > 65535
+        yield pack(dict(type="skin", id=i, nv=n, nt=len(f), wide=wide, lo=lo.tolist(), size=size.tolist()), q.tobytes(), c.tobytes(), f.astype(np.uint32 if wide else np.uint16).tobytes())
+    yield json.dumps(dict(type="finished"))
+
+
 def messages(kind, p):
     """The messages (str or bytes) that describe one engine event."""
     if kind == "pose": return [json.dumps(dict(type="pose", m=np.round(p["m"].T.ravel(), 5).tolist(), f=p["f"], w=p["w"], h=p["h"]))]
     if kind == "chunk": return [chunk_message(p["kf"]), json.dumps(dict(type="path", add=np.round(p["kf"].M[:3, 3], 4).tolist()))]
     if kind == "hide": return [pack(dict(type="hide", id=p["id"], n=len(p["idx"])), p["idx"].tobytes())]
+    if kind == "finished": return finish_messages(p)
     if kind == "poses": return [json.dumps(dict(type="poses", poses=[[i, M.T.ravel().tolist()] for i, M in p["poses"]], path=p["path"], loop=p["loop"]))]
     return [json.dumps(dict(type=kind, **p))]

@@ -61,8 +61,26 @@ def step():
     """One mapping step, or a look for known places when mapping has nothing to do."""
     if engine._map_next(): return True
     job, engine.recall = engine.recall, None
-    if job is None: return False
+    if job is None: return polish()
     engine._close_loop(*job); return True
+
+
+work, at = None, 0
+
+
+def polish():
+    """The next piece of fusing everything into one surface. A browser gets a slightly coarser one."""
+    global work, at
+    if work is None:
+        if not engine.due(): return False
+        at = engine.epoch; work = engine.finishing(detail=3.1, most=24000)
+    try:
+        f = round(next(work), 2)
+        if at != engine.epoch: raise StopIteration
+        emit("finishing", dict(f=f))
+    except StopIteration: work = None; emit("finishing", dict(f=None, ok=True))
+    except Exception: work = None; emit("finishing", dict(f=None)); raise
+    return True
 
 
 def stats(): return json.dumps(dict(type="stats", **{k: v for k, v in engine.stats().items() if k not in ("gpu_gb", "ram_gb", "free_gb")}))
@@ -70,6 +88,7 @@ def stats(): return json.dumps(dict(type="stats", **{k: v for k, v in engine.sta
 
 def command(do, on=None):
     if do == "reset": engine.reset()
+    elif do == "finish": engine.asked = True
     elif do == "carve": engine.carve = bool(on)
     elif do == "model": engine.set_model(on)
 

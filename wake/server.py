@@ -24,7 +24,7 @@ from aiohttp import WSMsgType, web
 
 from .engine import Engine
 from .gallery import Gallery
-from .wire import chunk_message, messages, pack
+from .wire import chunk_message, finish_messages, messages, pack
 from .model import CACHE, MODELS
 
 WEB = Path(__file__).parent / "web"
@@ -142,6 +142,7 @@ class App:
         snap, path = self.engine.snapshot()
         for k, hidden in snap: await ws.send_bytes(await asyncio.to_thread(chunk_message, k, hidden))
         await ws.send_str(json.dumps(dict(type="path", all=path)))
+        if self.engine.finished: [await (ws.send_bytes(m) if isinstance(m, bytes) else ws.send_str(m)) for m in finish_messages(self.engine.finished)]
 
         async def pump():
             while True:
@@ -156,6 +157,8 @@ class App:
                 except ValueError: continue
                 if d.get("do") == "guide": self.guide = (time.time(), d.get("guide"))
                 elif d.get("do") == "reset": self.engine.reset()
+                elif d.get("do") == "finish": self.engine.asked = True
+                elif d.get("do") == "best": self.engine.best = self.engine.asked = bool(d.get("on"))
                 elif d.get("do") == "model": self.engine.set_model(d.get("key"))
                 elif d.get("do") == "carve": self.engine.carve = bool(d.get("on"))
         finally:
@@ -204,7 +207,7 @@ class App:
         while True:
             await asyncio.sleep(.5)
             if self.args.parent and os.getppid() != self.args.parent: os._exit(0)      # the app that started this is gone
-            self.hub.send(json.dumps(dict(type="stats", phone=time.time() - self.phone_seen < 2.5, **self.engine.stats())), light=True)
+            self.hub.send(json.dumps(dict(type="stats", phone=time.time() - self.phone_seen < 2.5, best=dict(on=self.engine.best, ready=(Path.home() / ".cache/wake/vggt-depth.safetensors").exists()), **self.engine.stats())), light=True)
 
     def play(self, source):
         """Stream a video file (or a folder of frames) as if it came from a phone."""
@@ -230,7 +233,9 @@ class App:
             time.sleep(max(0, t + i / fps - time.time())); self.phone_seen = time.time(); self.ingest(j, metas[i] if metas else dict(t=i, device="file"))
         print("Finished playing", src)
         if self.args.record:
-            time.sleep(3); rec = self.hub.record; out = Path(self.args.record)
+            end = time.time(); limit = end + 120                       # wait for the finished surface, and show its making in three seconds
+            while self.engine.finished is None and time.time() < limit: time.sleep(.2)
+            time.sleep(3); rec = self.hub.record; last = rec[-1][0]; rec = [(ts if ts <= end else end + 3 * (ts - end) / (last - end), m) for ts, m in rec]; out = Path(self.args.record)
             with open(out, "wb") as f:
                 for ts, m in rec:
                     b = slim(m) if isinstance(m, bytes) else pack(json.loads(m)); f.write(struct.pack("<II", int((ts - rec[0][0]) * 1000 * self.args.speed), len(b))); f.write(b)
@@ -239,7 +244,7 @@ class App:
     async def run(self):
         self.hub = Hub(asyncio.get_running_loop())
         self.engine = Engine(self.hub.engine_event, self.args.model)
-        if self.args.record: self.hub.record = []
+        if self.args.record: self.hub.record = []; self.engine.detail = 3.1
         mac = web.Application(client_max_size=24 << 20); gallery = Gallery(self.args.gallery, self.local, self.key)
         mac.add_routes([web.get("/", self.viewer), web.get("/ws", self.ws), web.get("/qr.svg", self.qr), web.get("/world.ply", self.save), web.static("/web", WEB), web.get("/half", lambda r: self.half(r, self.local)), *gallery.routes(True)])
         ph = web.Application(client_max_size=24 << 20)

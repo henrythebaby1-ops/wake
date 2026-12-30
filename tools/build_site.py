@@ -33,7 +33,7 @@ phone = (web / "phone.html").read_text()
 for a, b in (('<html lang="en">', '<html lang="en" data-web>'), ('"logo.svg"', '"web/logo.svg"'), ('"apple.png"', '"web/icons/apple.png"')):
     assert a in phone; phone = phone.replace(a, b)
 (out / "phone.html").write_text(phone)
-for f in ("engine.py", "wire.py"): shutil.copy(web.parent / f, out / "web/py" / f)
+for f in ("engine.py", "wire.py", "fuse.py"): shutil.copy(web.parent / f, out / "web/py" / f)
 for src, name in zip(map(Path, sys.argv[4:]), ("small", "base")):      # 230 and 300 MB; fetched only when someone maps
     to = out / "model" / name; to.mkdir(parents=True, exist_ok=True)
     for f in [*src.glob("weights.[0-9][0-9]"), src / "model.json"]: shutil.copy(f, to / f.name)
