@@ -164,7 +164,7 @@ class Engine:
             self.phi, self.turns, self.device, self.track, self.latest, self.request = None, [], None, None, None, False
             self.state, self.lost, self.path = "waiting", 0, []
             self.recent = deque(maxlen=60); self.tried = set()     # the last few seconds of video, to catch up from
-            self.loops, self.last_loop, self.spin, self.misses, self.sharp, self.points = 0, -99, 0, 0, 0., 0
+            self.loops, self.last_loop, self.spin, self.misses, self.sharp, self.points = 0, -99, 0, 0, 0., 0; self.recall = None
         self.emit("reset", {})
 
     def set_model(self, key):
@@ -609,7 +609,7 @@ class Engine:
             time.sleep(.25)
 
     def _close_loop(self, kf, fr, feat, f, epoch):
-        if kf.id < 14 or kf.id - self.last_loop < 4 or kf.desc is None: return
+        if epoch != self.epoch or kf.id < 14 or kf.id - self.last_loop < 4 or kf.desc is None: return
         steps = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.array(self.path[:kf.id + 1]), axis=0), axis=1))]
         view = float(np.median(kf.pts[..., 2])) * scale_of(kf.M)
         old = [k for k in self.kfs[:kf.id - 12] if np.linalg.norm(k.M[:3, 3] - kf.M[:3, 3]) < view + .2 * (steps[kf.id] - steps[k.id])

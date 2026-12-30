@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { guide, save } from './guide.js'
+import { player, soundOf } from './replay.js'
 T.ColorManagement.enabled = false
 const $ = id => document.getElementById(id), replay = document.documentElement.dataset.replay     // set on the website
 let got = false                                            // the website is still downloading a model
@@ -91,7 +92,7 @@ let unit = 1, path = [], floors = [], floor = -1.4, chunks = new Map(), poses = 
 const egoP = V(), egoQ = new T.Quaternion(), fwd = V()
 const flip = new T.Matrix4().makeScale(1, -1, -1)     // camera axes: y down, z forward -> three's y up, z back
 function clear() {
-  way.clear()
+  way.clear(); deck.clear(); newest = null
   chunks.forEach(drop)
   chunks.clear(); path = []; floors = []; poses = []; pose = null; hasEgo = false; ego.visible = foot.visible = false; total = 0; floor = -1.4; drawTrail()
 }
@@ -101,9 +102,10 @@ function addChunk(h, buf, at) {
   g.setAttribute('position', new T.BufferAttribute(q, 4, true)); g.setAttribute('color', new T.BufferAttribute(new Uint8Array(buf, at + h.n * 8, h.n * 4), 4, true)); g.setAttribute('normal', new T.BufferAttribute(new Int8Array(buf, at + h.n * 12, h.n * 4), 4, true))
   const lo = V(...h.lo), ext = V(...h.size); g.boundingSphere = new T.Sphere(lo.clone().addScaledVector(ext, .5), ext.length() / 2)
   if (!chunks.size && h.n) unit = clamp(h.r50 * 200 / 3, .05, 50)
+  if (!old) newest = h.id
   const mesh = new T.Points(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: cloudVS, fragmentShader: cloudFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, rad: { value: h.rad }, grow: { value: 1 }, born: { value: calm ? -99 : U.now.value }, reach: { value: Math.max(ext.z, .01) }, ms: { value: 1 }, photo: { value: 0 }, lens: { value: new T.Vector2(...h.lens || [1, 1]) }, tex: { value: new T.Vector2(1, 1) }, shot: { value: blank }, gain: { value: V(...h.gain || [1, 1, 1]) } } }))
   mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(h.m); mesh.frustumCulled = false
-  const c = { h, mesh, n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); chunks.set(h.id, c); world.add(mesh); total += h.n
+  const c = { h, mesh, at: old ? old.at : deck.tick(), n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); chunks.set(h.id, c); world.add(mesh); total += h.n
   if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
   // floor height near the camera, for the trail
   if (h.n > 500) {
@@ -131,13 +133,13 @@ function hide(id, idx) {
 }
 const moving = []
 function correct(d) {
-  for (const [id, m] of d.poses) { const c = chunks.get(id); if (c) moving.push({ c, a: c.mesh.matrix.clone(), b: new T.Matrix4().fromArray(m), t: U.now.value }) }
+  for (const [id, m] of d.poses) { const c = chunks.get(id); if (c) moving.push({ c, a: c.mesh.matrix.clone(), b: c.to = new T.Matrix4().fromArray(m), t: U.now.value }) }
   path = d.path.map(p => V(...p)); drawTrail(); toast('Recognised this place. The map has been straightened.')
 }
 function drawTrail() {
-  const n = path.length, g = new T.BufferGeometry()
+  const n = steps = deck.re.on ? Math.min(path.length, deck.steps(deck.re.T)) : path.length, g = new T.BufferGeometry()
   if (n > 1) {
-    const pts = path.map((p, i) => V(p.x, p.y + (floors[i] ?? floor) + .02 * unit, p.z)), curve = new T.CatmullRomCurve3(pts, false, 'centripetal'), k = Math.min(n * 4, 3000), pos = [], e = [], ix = []
+    const pts = path.slice(0, n).map((p, i) => V(p.x, p.y + (floors[i] ?? floor) + .02 * unit, p.z)), curve = new T.CatmullRomCurve3(pts, false, 'centripetal'), k = Math.min(n * 4, 3000), pos = [], e = [], ix = []
     for (let i = 0; i <= k; i++) {
       const u = i / k, p = curve.getPoint(u), t = curve.getTangent(u), s = V(-t.z, 0, t.x).normalize().multiplyScalar(.09 * unit)
       pos.push(p.x + s.x, p.y, p.z + s.z, p.x - s.x, p.y, p.z - s.z); const a = Math.max(0, 1 - (k - i) / Math.min(k, 160)); e.push(-1, a, 1, a); if (i) { const j = i * 2; ix.push(j - 2, j - 1, j, j - 1, j + 1, j) }
@@ -148,17 +150,23 @@ function drawTrail() {
 }
 const M4 = new T.Matrix4()
 function onPose(d) {
+  const base = chunks.get(newest); deck.pose(base ? newest : null, (base ? new T.Matrix4().copy(base.to || base.mesh.matrix).invert() : new T.Matrix4()).multiply(M4.fromArray(d.m)).elements)      // relative to the map, so later corrections carry it along
   M4.fromArray(d.m).multiply(flip); const p = V(), q = new T.Quaternion(); M4.decompose(p, q, V())
-  poses.push({ t: performance.now(), p, q }); if (poses.length > 60) poses.shift(); pose = d
+  poses.push({ t: performance.now(), p, q }); if (poses.length > 60) poses.shift(); pose = d; if (deck.re.on) return
   if (!hasEgo) { hasEgo = true; egoP.copy(p); egoQ.copy(q); rig.target.copy(p); ego.visible = foot.visible = true; rig.head = rig.yawTo = Math.atan2(-fwd.set(0, 0, -1).applyQuaternion(q).x, -fwd.z) }
 }
 // The phone's pose arrives 15-30 times a second; glide between the samples so motion is as smooth as the display
 const LAG = 110
+function where(s) { const c = chunks.get(s.id), p = V(), q = new T.Quaternion(); M4.fromArray(s.m); if (c) M4.premultiply(c.mesh.matrix); M4.multiply(flip).decompose(p, q, V()); return [p, q] }
 function glide(now, dt) {
+  if (deck.re.on) { const [a, b, k] = deck.poseAt(deck.re.T), [p, q] = where(a), [u, v] = where(b); return settle(p.lerp(u, k), q.slerp(v, k), dt) }
   if (!poses.length) return
   const t = now - LAG; let i = poses.length - 1; while (i > 0 && poses[i].t > t) i--
   const a = poses[i], b = poses[Math.min(i + 1, poses.length - 1)], k = b === a ? 1 : clamp((t - a.t) / (b.t - a.t), 0, 1)
-  const p = a.p.clone().lerp(b.p, k), q = a.q.clone().slerp(b.q, k), e = 1 - Math.exp(-dt * 16)
+  const p = a.p.clone().lerp(b.p, k), q = a.q.clone().slerp(b.q, k); settle(p, q, dt)
+}
+function settle(p, q, dt) {
+  const e = 1 - Math.exp(-dt * 16)
   if (egoP.distanceTo(p) > 4 * unit) egoP.copy(p); egoP.lerp(p, e); egoQ.slerp(q, e)
   ego.position.copy(egoP); ego.quaternion.copy(egoQ); foot.position.set(egoP.x, egoP.y + floor + .03 * unit, egoP.z); foot.scale.setScalar(.13 * unit)
   if (pose && lens.key !== [pose.f, pose.w, pose.h, unit].join()) shapeLens(pose.f, pose.w, pose.h)
@@ -166,6 +174,13 @@ function glide(now, dt) {
 
 // ---------------------------------------------------------------- camera rig
 const rig = { mode: 'chase', target: V(), goal: V(), head: 0, yaw: 0, yawTo: 0, pitch: .42, pitchTo: .42, dist: 3, distTo: 3, off: 0, eyes: 0, lookY: 0, lookP: 0, behind: false }
+// ---------------------------------------------------------------- sound and replay
+let newest = null, steps = 0
+const deck = player({ $, toast: m => toast(m), show: b => picture1(b), busy: () => reel && !reel.ended, solo: () => mode === 'test' || opened || !!reel, changed(jump) { drawTrail(); if (jump && deck.re.on) { const [a] = deck.poseAt(deck.re.T), [p, q] = where(a); egoP.copy(p); egoQ.copy(q); hasEgo = true } } })
+function reveal() {        // while replaying, only what the phone had seen by then exists
+  if (!deck.re.on) return; const T1 = deck.re.T; if (Math.min(path.length, deck.steps(T1)) !== steps) drawTrail()
+  chunks.forEach(c => { const seen = c.at <= T1; if (seen && !c.seen && deck.re.going && !calm) c.mesh.material.uniforms.born.value = U.now.value; c.seen = seen })
+}
 const HOME = { chase: [.5, 3.4], top: [1.45, 9], free: [null, null], eyes: [0, null] }
 // radio buttons: one tab stop per group, arrow keys move the choice
 function tick(b, on) { b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1 }
@@ -199,7 +214,7 @@ function drive(dt) {
   eyeP.copy(egoP); E.setFromQuaternion(egoQ); const lean = Math.exp(-3 * Math.abs(rig.ly)); eyeQ.setFromEuler(E.set(E.x * lean + rig.lp, E.y + rig.ly, E.z * lean))
   const e = rig.eyes * rig.eyes * (3 - 2 * rig.eyes); cam.position.lerpVectors(rp, eyeP, e); cam.quaternion.slerpQuaternions(rq, eyeQ, e)
   const want = pose ? clamp(2 * Math.atan(pose.h / 2 / pose.f) * 57.3, 40, 90) : 58; cam.fov = 58 + (want - 58) * e
-  ego.visible = foot.visible = hasEgo && rig.eyes < .6; trail.visible = path.length > 1 && (rig.eyes < .6 || Math.abs(rig.ly) > 1)
+  ego.visible = foot.visible = hasEgo && rig.eyes < .6; trail.visible = steps > 1 && (rig.eyes < .6 || Math.abs(rig.ly) > 1)
   lens.material.opacity = edges.material.opacity = 1 - e
 }
 
@@ -227,7 +242,7 @@ canvas.addEventListener('dblclick', e => {       // orbit the clicked surface
   if (best) { setMode('free'); rig.goal.copy(o).addScaledVector(m, best); rig.distTo = Math.max(best * .6, .4 * unit) }
 })
 const typing = e => e.target.closest?.('input,dialog') || e.metaKey || e.ctrlKey || e.altKey
-addEventListener('keydown', e => { if (typing(e)) return; const k = e.key.toLowerCase(); if (k.startsWith('arrow')) { if (e.target.closest?.('[role=radiogroup],#panel')) return; e.preventDefault() } if (k === 'b' && !e.repeat) behind(!rig.behind); const i = '1234'.indexOf(k); if (i >= 0) setMode(['chase', 'eyes', 'top', 'free'][i]); held.add(k) })
+addEventListener('keydown', e => { if (typing(e)) return; const k = e.key.toLowerCase(); if (k.startsWith('arrow')) { if (e.target.closest?.('[role=radiogroup],#panel')) return; e.preventDefault() } if (k === 'b' && !e.repeat) behind(!rig.behind); if (k === 'm' && !e.repeat) $('sound').click(); if (k === ' ' && deck.re.on && !e.target.closest?.('button')) { e.preventDefault(); deck.go(!deck.re.going) } const i = '1234'.indexOf(k); if (i >= 0) setMode(['chase', 'eyes', 'top', 'free'][i]); held.add(k) })
 addEventListener('keyup', e => held.delete(e.key.toLowerCase())); addEventListener('blur', () => held.clear())
 
 // ---------------------------------------------------------------- 60 fps: trade detail for smoothness, never the reverse
@@ -252,7 +267,7 @@ function detail() {
   U.px.value = rt.height / 2 / Math.tan(cam.fov * Math.PI / 360); fr.setFromProjectionMatrix(m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
   const list = []; let sum = 0, i = 0
   chunks.forEach(c => {
-    if (!(c.mesh.visible = c.n > 0 && fr.intersectsSphere(c.ball))) return
+    if (!(c.mesh.visible = c.n > 0 && (!deck.re.on || c.at <= deck.re.T) && fr.intersectsSphere(c.ball))) return
     const d = Math.max(c.ball.center.distanceTo(cam.position) - c.ball.radius * .75, .4 * unit), px = c.r50 * c.ms * U.px.value * 2.2 / d
     // photos keep the detail, so fewer and larger discs do
     c.f = clamp(px * px * (c.photo ? .02 : .8), .06, 1); c.d = d; sum += c.n * c.f; list.push(c)
@@ -263,13 +278,13 @@ function detail() {
 }
 const way = guide({
   over, cam, get chunks() { return chunks }, get path() { return path }, get floors() { return floors }, get floor() { return floor }, get unit() { return path.length > 2 ? clamp(-floor / 1.45, .3, 4) : unit },      // one metre, judging by how high a phone is held
-  me: () => ({ p: hasEgo ? egoP : path.at(-1) || egoP, q: egoQ }), inside: () => rig.eyes > .5, dark: () => dark.matches, toast: m => toast(m), tell: g => send({ do: 'guide', guide: g })
+  me: () => ({ p: hasEgo ? egoP : path.at(-1) || egoP, q: egoQ }), inside: () => rig.eyes > .5, dark: () => dark.matches, toast: m => toast(m), tell: g => deck.re.on || send({ do: 'guide', guide: g })
 })
 let last = performance.now()
 function frame(now) {
   requestAnimationFrame(frame); const ms = now - last, dt = Math.min(ms / 1000, .1); last = now; U.now.value = now / 1000; govern(ms); fit()
   for (let i = moving.length; i--;) { const m = moving[i], k = clamp((U.now.value - m.t) / .8, 0, 1), e = k * k * (3 - 2 * k); for (let j = 0; j < 16; j++) m.c.mesh.matrix.elements[j] = m.a.elements[j] + (m.b.elements[j] - m.a.elements[j]) * e; place(m.c); if (k === 1) moving.splice(i, 1) }
-  glide(now, dt); drive(dt); way.frame(now, dt, calm)
+  deck.frame(); reveal(); glide(now, dt); drive(dt); rp.copy(egoP).sub(cam.position); { const far = rp.length() / unit; deck.aim(far < .3 ? 0 : clamp(rp.normalize().dot(fwd.set(1, 0, 0).applyQuaternion(cam.quaternion)) * .8, -.8, .8), far) } way.frame(now, dt, calm)
   cam.near = .02 * unit; cam.far = 120 * unit; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); detail()
   const pu = post.uniforms; pu.nf.value.set(cam.near, cam.far); pu.far.value = 90 * unit; pu.tilt.value.set(cam.fov / 57.3, Math.asin(clamp(fwd.set(0, 0, -1).applyQuaternion(cam.quaternion).y, -1, 1)))
   U.eye.value.copy(cam.position); U.ego.value.copy(rig.mode === 'free' ? rig.target : egoP); U.soft.value = .12 * unit
@@ -326,13 +341,14 @@ $('keep').onclick = () => {
   if (!chunks.size) return toast('There is nothing to save yet.'); const out = []
   chunks.forEach(c => { const a = c.mesh.geometry.attributes; out.push(...packed({ ...c.h, m: [...c.mesh.matrix.elements], photo: c.shot?.size || 0 }, a.position.array, a.color.array, a.normal.array, ...(c.shot ? [c.shot] : []))) })
   out.push(...packed({ type: 'path', all: path.map(p => [p.x, p.y, p.z]), floors: path.map((_, i) => floors[i] ?? floor) })); if (pose) out.push(...packed(pose))
+  const [head, ...rest] = deck.save([...chunks.values()].map(c => [c.h.id, Math.round(c.at)])); if (head.poses.length) out.push(...packed(head, ...rest))
   save(new Blob(['WAKE0001', ...out]), `world-${new Date().toISOString().slice(0, 10)}.wake`)
 }
 $('unpack').onclick = () => $('pack').click(); $('pack').onchange = () => { const f = $('pack').files[0]; $('pack').value = ''; if (f) unpack(f) }
 async function unpack(f) {
   const b = await f.arrayBuffer(), v = new DataView(b); if (text.decode(new Uint8Array(b, 0, Math.min(8, b.byteLength))) !== 'WAKE0001') return toast('That isn’t a saved Wake world.')
   if (chunks.size && !opened && !confirm('Opening a saved world replaces the one on screen. Save this one first if you want to keep it.')) return
-  tape++; reel?.pause(); reel = null; if (mode !== 'test') send({ do: 'reset' }); await new Promise(r => setTimeout(r, 400)); clear(); opened = false; dismissed = true; $('pair').close()
+  tape++; reel?.pause(); reel = null; deck.film(null); if (mode !== 'test') send({ do: 'reset' }); await new Promise(r => setTimeout(r, 400)); clear(); opened = false; dismissed = true; $('pair').close()
   try { for (let at = 8; at + 8 <= b.byteLength;) { const n = v.getUint32(at + 4, true); binary(b.slice(at + 8, at + 8 + n)); at += 8 + n } } catch (e) { console.error(e); return toast('Part of that file is damaged. What could be read is shown.') } finally { opened = true }
   toast('Opened ' + f.name)
 }
@@ -345,16 +361,16 @@ async function film(file) {
   reel?.pause(); const v = reel = document.createElement('video'), c = document.createElement('canvas'), x = c.getContext('2d', { alpha: false }); v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(file)
   dismissed = true; $('pair').close(); let n = 0, busy = false, ended = false
   try { await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = no }) } catch { return toast('This browser can’t play that video. Try an MP4.') }
-  if (chunks.size) send({ do: 'reset' }); toast('Building from ' + file.name); v.onended = () => { ended = true; toast('End of the video. Look around.') }
+  if (chunks.size) send({ do: 'reset' }); deck.film(null); clear(); deck.film(v); soundOf(file).then(u => deck.filmSound(v, u)); toast('Building from ' + file.name); v.onended = () => { ended = true; toast('End of the video. Look around.') }
   const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight)); c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k); let was = -1
   while (reel === v && !ended) {
     const live = S.model && !S.loading && !S.get && !S.fail; if (S.fail) break
     if (live && v.paused && !v.ended) await v.play().catch(() => {}); if (!live && !v.paused) v.pause()
-    v.playbackRate = clamp(450 / (S.model_ms || 450), .4, 1)                       // slower computers get more time per metre
+    v.muted = !deck.sounding; v.playbackRate = clamp(450 / (S.model_ms || 450), .4, 1)                       // slower computers get more time per metre
     if (live && !busy && v.currentTime !== was) { was = v.currentTime; busy = true; x.drawImage(v, 0, 0, c.width, c.height); c.toBlob(async b => { if (reel === v) picture(await b.arrayBuffer(), { t: ++n, device: 'video' }); busy = false }, 'image/jpeg', .85) }
     await new Promise(r => setTimeout(r, 45))
   }
-  URL.revokeObjectURL(v.src)
+  URL.revokeObjectURL(v.src); if (reel === v) { reel = null; deck.film(null) }
 }
 const picture = (jpg, meta) => engine ? engine.picture(jpg, meta) : ws?.readyState === 1 && ws.send(jpg)
 // keep the screen on while mapping
@@ -365,7 +381,10 @@ let sure = 0; $('reset').onclick = e => { if (sure) { send({ do: 'reset' }); don
 let dismissed = false; $('connect').onclick = () => { $('pair').showModal(); $('later').focus() }; $('later').onclick = () => { dismissed = true; $('pair').close() }; $('pair').addEventListener('cancel', () => dismissed = true)
 let seen = false
 async function video(buf, at) {
-  const b = await createImageBitmap(new Blob([new Uint8Array(buf, at)], { type: 'image/jpeg' })).catch(() => null); if (!b) return; const c = $('video')
+  const b = await createImageBitmap(new Blob([new Uint8Array(buf, at)], { type: 'image/jpeg' })).catch(() => null); if (!b) return; deck.picture(b, new Uint8Array(buf, at)); if (deck.re.on) return b.close(); picture1(b)
+}
+function picture1(b) {
+  const c = $('video')
   if (c.width !== b.width || c.height !== b.height) { c.width = b.width; c.height = b.height; videoTex.dispose(); $('live').className = b.height > b.width ? 'tall' : '' }
   c.getContext('2d').drawImage(b, 0, 0); b.close(); videoTex.needsUpdate = true; $('live').hidden = false
 }
@@ -378,8 +397,10 @@ function handle(d, buf, at) {
     case 'chunk': if (opened) { opened = false; clear(); toast('A new world has started. The one you opened is still in its file.') } addChunk(d, buf, at); break
     case 'hide': hide(d.id, new Uint32Array(buf, at, d.n)); break
     case 'video': video(buf, at); break
+    case 'sound': deck.sound(new Uint8Array(buf, at)); break
+    case 'tape': deck.load(d, buf, at); for (const [id, t] of d.at) { const c = chunks.get(id); if (c) c.at = t } break
     case 'pose': onPose(d); break
-    case 'path': if (d.all) { path = d.all.map(p => V(...p)); floors = d.floors || []; if (d.floors?.length) floor = d.floors.at(-1) } else { path.push(V(...d.add)); floors.push(floor) } drawTrail(); break
+    case 'path': if (d.all) { path = d.all.map(p => V(...p)); floors = d.floors || []; if (d.floors?.length) floor = d.floors.at(-1); while (deck.tape.path.length < path.length) deck.step() } else { path.push(V(...d.add)); floors.push(floor); deck.step() } drawTrail(); break
     case 'poses': correct(d); break
     case 'reset': clear(); break
     case 'loading': S.loading = true; status(); break
@@ -421,7 +442,7 @@ async function play(url) {
   }
   note('End of the walk. Look around.')
 }
-window.wake = { unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
+window.wake = { deck, unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
 // install as an app
 let offer = null
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; $('install').hidden = false })

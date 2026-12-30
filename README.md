@@ -28,6 +28,10 @@ The Mac app isn't notarized by Apple, so macOS blocks the first opening. Open it
 - **Screen share**: press a button on the computer, type the code on the phone, and see the computer's screen.
 - **Videos**: use a video from the phone's gallery or the computer in place of the live camera.
 
+**Sound**: the phone sends what it hears along with the picture. Press **Sound** in the viewer to listen live; it comes from where the phone is in the view. It starts switched off, because a phone in the same room would hear the speakers and echo, so use headphones there. **Mute** on the phone stops it, and a switch before **Start** keeps the microphone off altogether.
+
+**Replay**: walk through it again from any moment, with the camera picture and the sound, while you look around freely. The world builds up again as the phone saw it. Play it at half, double or four times the speed. Mapping carries on in the meantime. The recording lives in the open page and is gone when you close or reload it, unless you press **Save world**, which puts it in the file.
+
 The viewer also has a **map** you can pin places on, **GPS** with 3D arrows to a pin on both the computer and the phone, and **Save world** and **Open world**. GPS here means guidance inside the mapped place. It doesn't use satellites, and its distances are estimates.
 
 `./stay-awake.command` keeps a Mac awake for three hours.
@@ -109,12 +113,13 @@ Run them yourself:
 
 - `wake/web/nn.js` runs the same network in the browser with WebGPU, and `worker.js` runs the same engine with Pyodide.
 - `wake/web/pano.js` draws and joins the round views. `wake/gallery.py` is the gallery and its picture check.
+- `wake/web/replay.js` plays the sound and keeps the recording. `tools/add_sound.py` made the footsteps in the test walk, which is computer-made too.
 - `mac/build.sh` makes the Mac app and the DMG.
 
 ## What leaves your devices
 
-- **Website:** the phone's video goes to your computer over an encrypted direct connection. A public [PeerJS](https://peerjs.com) server introduces the two devices and sees their network addresses, not the video. Screen share works the same way.
-- **Mac app and local server:** the video stays on your Wi-Fi.
+- **Website:** the phone's video and sound go to your computer over an encrypted direct connection. A public [PeerJS](https://peerjs.com) server introduces the two devices and sees their network addresses, not the video or sound. Screen share works the same way.
+- **Mac app and local server:** the video and sound stay on your Wi-Fi, and are not written to disk unless you save the world.
 - **Half Awake:** place names you search go to OpenStreetMap's Nominatim, and the pictures come from [Panoramax](https://panoramax.fr). Coverage is best in France, Belgium and the Netherlands.
 
 ## The gallery

@@ -184,6 +184,12 @@ class App:
         s = self.engine
         return web.json_response(dict(state=s.state if s.model else "loading", keyframes=len(s.kfs), points=int(s.points), guide=self.guide[1] if now - self.guide[0] < 2 else None))
 
+    async def sound(self, req):
+        """Mono 24 kHz mu-law from the phone that is filming. Passed on to the viewer, never written to disk."""
+        self.key(req); body = await req.read()
+        if req.query.get("d") != self.phone_id or not 0 < len(body) <= 1 << 17: raise web.HTTPBadRequest()
+        self.hub.send(pack(dict(type="sound"), body)); return web.Response(status=204)
+
     def ingest(self, jpg, meta):
         self.engine.submit(jpg, meta)
         if time.time() - self.video_at > 1 / 22:
@@ -237,7 +243,7 @@ class App:
         mac = web.Application(client_max_size=24 << 20); gallery = Gallery(self.args.gallery, self.local, self.key)
         mac.add_routes([web.get("/", self.viewer), web.get("/ws", self.ws), web.get("/qr.svg", self.qr), web.get("/world.ply", self.save), web.static("/web", WEB), web.get("/half", lambda r: self.half(r, self.local)), *gallery.routes(True)])
         ph = web.Application(client_max_size=24 << 20)
-        ph.add_routes([web.get("/logo.svg", lambda _: web.FileResponse(WEB / "logo.svg")), web.get("/apple.png", lambda _: web.FileResponse(WEB / "icons/apple.png")), web.get("/", self.phone), web.post("/frame", self.frame), web.get("/half", lambda r: self.half(r, self.key)), web.static("/web", WEB), *gallery.routes(False)])
+        ph.add_routes([web.get("/logo.svg", lambda _: web.FileResponse(WEB / "logo.svg")), web.get("/apple.png", lambda _: web.FileResponse(WEB / "icons/apple.png")), web.get("/", self.phone), web.post("/frame", self.frame), web.post("/sound", self.sound), web.get("/half", lambda r: self.half(r, self.key)), web.static("/web", WEB), *gallery.routes(False)])
         for app, host, port, tls in ((mac, "127.0.0.1", self.args.port, None), (ph, "0.0.0.0", self.args.phone_port, certificate(self.ip))):
             r = web.AppRunner(app, access_log=None); await r.setup(); await web.TCPSite(r, host, port, ssl_context=tls).start()
         url = f"http://localhost:{self.args.port}"

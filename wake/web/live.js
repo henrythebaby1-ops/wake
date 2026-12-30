@@ -44,6 +44,7 @@ export async function live({ handle, binary, on }) {
     if (!(data instanceof ArrayBuffer) || data.byteLength < 8 || data.byteLength > 2 ** 20) return
     const n = new DataView(data).getUint32(0, true); if (n > 4096 || n + 4 >= data.byteLength) return
     let meta; try { meta = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, n))) } catch { return }
+    if (meta.sound) { heard = performance.now(); return handle({ type: 'sound' }, data, 4 + n) }
     if (waiting > 3) return                                         // the engine is behind; newer pictures matter more
     heard = performance.now(); waiting++; handle({ type: 'video' }, data, 4 + n)
     const jpg = data.slice(4 + n); worker.postMessage({ type: 'frame', jpg, meta: JSON.stringify(meta) }, [jpg])
