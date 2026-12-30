@@ -52,7 +52,7 @@
   </section>
   <section>
     <h2>Controls</h2>
-    <p class="keys" id="keys">Drag or use the arrow keys to look around. Scroll or press <kbd>+</kbd><kbd>-</kbd> to zoom, right-drag to slide. <kbd>1</kbd> to <kbd>4</kbd> pick a viewpoint. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd><kbd>E</kbd> go down and up, <kbd>B</kbd> looks behind, <kbd>F</kbd> fills the screen. Double-click a surface to orbit it.</p>
+    <p class="keys" id="keys">Drag or use the arrow keys to look around. Scroll or press <kbd>+</kbd><kbd>-</kbd> to zoom, right-drag to slide. <kbd>1</kbd> to <kbd>4</kbd> pick a viewpoint. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd><kbd>E</kbd> go down and up, <kbd>B</kbd> looks behind, <kbd>F</kbd> fills the screen, <kbd>M</kbd> turns sound on or off, <kbd>Space</kbd> pauses a replay. Double-click a surface to orbit it.</p>
   </section>
 </aside>
 
@@ -60,6 +60,13 @@
 
 <p id="way" role="status" hidden></p>
 
+<section id="transport" aria-label="Replay" hidden>
+  <button id="playpause" aria-label="Pause" class="going"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path class="p" d="M7 4.5v15l12.5-7.5z"/><path class="q" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button>
+  <div class="track"><canvas id="wave" aria-hidden="true"></canvas><input type="range" id="seek" min="0" max="1000" step="1" value="0" aria-label="Position in the walk"></div>
+  <span id="time">0:00 / 0:00</span>
+  <button id="speed" aria-label="Speed 1 times">1×</button>
+  <button id="leave">Done</button>
+</section>
 <div class="dock">
   <div id="modes" role="radiogroup" aria-label="Viewpoint">
     <button role="radio" data-mode="chase" aria-checked="true">Follow</button>
@@ -69,6 +76,8 @@
   </div>
   <button id="behind" aria-pressed="false">Look behind</button>
   <button id="gps" aria-pressed="false">GPS</button>
+  <button id="sound" aria-pressed="false">Sound</button>
+  <button id="replay" aria-pressed="false">Replay</button>
 </div>
 
 <dialog id="pair" aria-labelledby="pairTitle">
@@ -95,7 +104,7 @@
     <button data-as="test"><b>Test mode</b><span>Watch a recorded walk get built. No phone needed.</span></button>
   </div>
   <p id="sorry" role="alert" hidden></p>
-  <p class="fine">Pictures go from your phone to your computer and are never uploaded to a server. PeerJS’s free service only introduces the two devices. 3D model: DuneMASt3R by Naver, <a href="model/NOTICE.txt">non-commercial use only</a>.</p>
+  <p class="fine">Pictures and sound go from your phone to your computer and are never uploaded to a server. PeerJS’s free service only introduces the two devices. 3D model: DuneMASt3R by Naver, <a href="model/NOTICE.txt">non-commercial use only</a>.</p>
 </dialog>
 <dialog id="map" aria-labelledby="mapTitle">
   <div class="sheet"><canvas id="plan" role="img" aria-label="Floor plan of the mapped place"></canvas></div>

@@ -75,12 +75,23 @@ ol{padding-left:20px;color:var(--soft);display:grid;gap:7px;margin-bottom:18px}o
 .qr{background:#fff;border-radius:16px;padding:14px;line-height:0;border:1px solid var(--line)}
 #toast{position:fixed;left:50%;top:84px;z-index:3;transform:translateX(-50%);background:var(--ink);color:light-dark(#fff,#17191c);padding:10px 16px;border-radius:12px;max-width:min(520px,calc(100% - 32px))}
 #toast:empty{padding:0;background:none}
-@media(max-width:860px){#live{bottom:92px}#live,#live.tall{width:120px}}
+#sound,#replay{border-radius:14px;min-height:50px;white-space:nowrap}#sound[aria-pressed=true],#replay[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+#sound{position:relative}#sound::after{content:"";position:absolute;left:16px;right:16px;bottom:8px;height:3px;border-radius:2px;background:currentColor;transform:scaleX(var(--level,0));transform-origin:left;transition:transform .12s linear}
+#transport{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);width:min(700px,calc(100% - 24px));display:flex;align-items:center;gap:12px;background:var(--glass);border:1px solid var(--line);border-radius:18px;padding:8px;backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5)}
+#transport button{background:var(--press);backdrop-filter:none;-webkit-backdrop-filter:none;flex:none}#playpause{width:48px;padding:0;display:grid;place-items:center;background:var(--ink)!important;color:light-dark(#fff,#17191c)}
+#playpause .q,#playpause.going .p{display:none}#playpause.going .q{display:inline}#speed{min-width:52px;padding:0 8px}
+.track{position:relative;flex:1;height:44px}#wave{position:absolute;inset:8px 0;width:100%;height:28px;color:var(--soft);opacity:.55;pointer-events:none}
+#seek{-webkit-appearance:none;appearance:none;position:absolute;inset:0;width:100%;height:44px;margin:0;background:none;cursor:pointer;border-radius:8px}
+#seek::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--blue) var(--at,0%),var(--line) var(--at,0%))}#seek::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--blue) var(--at,0%),var(--line) var(--at,0%))}
+#seek::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:50%;background:var(--blue);border:2px solid #fff}#seek::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--blue);border:2px solid #fff}
+#time{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--soft)}
+@media(max-width:1340px){#live{bottom:92px}.replaying #live{bottom:168px}}
+@media(max-width:860px){.dock{flex-wrap:wrap;justify-content:center;width:calc(100% - 24px)}#live{bottom:150px}#transport{bottom:148px;gap:8px}.replaying #live{bottom:226px}#live,#live.tall{width:120px}}
 @media(max-width:1060px){#way{top:92px}}
 @media(max-width:700px){#map[open]{grid-template-columns:1fr;grid-template-rows:1fr auto}.side{border-left:0;border-top:1px solid var(--line);max-height:46vh;padding:16px}#places{margin:10px 0}}
-@media(max-width:560px){#behind{display:none}header{left:12px;top:12px;padding:8px 12px 8px 9px}#install{display:none}.top{right:12px;top:12px}.top button{padding:0 12px}#status{max-width:17ch;font-size:13px}
+@media(max-width:560px){#behind{display:none}header{left:12px;top:66px;padding:8px 12px 8px 9px}#install{display:none}#toast{top:136px}.top{right:12px;top:12px;gap:5px}.top button{padding:0 9px;font-size:14px;white-space:nowrap}#status{max-width:17ch;font-size:13px}
   .dock{width:calc(100% - 24px);bottom:14px;justify-content:center}#modes button{padding:0 9px;font-size:14px}#behind{padding:0 10px;font-size:14px}
-  #panel{right:12px;left:12px;width:auto;top:66px}dialog[open]{grid-template-columns:1fr;justify-items:center;padding:20px}}
+  #panel{right:12px;left:12px;width:auto;top:66px;z-index:2}dialog[open]{grid-template-columns:1fr;justify-items:center;padding:20px}}
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){:root{--glass:light-dark(#fff,#23262a);--line:light-dark(#00000080,#ffffff80);--soft:var(--ink)}}
 @media(forced-colors:active){[aria-checked=true],[aria-pressed=true]{outline:3px solid Highlight}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
