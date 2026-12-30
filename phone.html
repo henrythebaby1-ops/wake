@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en" data-web>
+<meta charset="utf-8">
+<title>Wake camera</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f1112">
+<link rel="icon" href="web/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="web/icons/apple.png">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden;background:#0f1112;color:#f4f5f6;font:17px/1.4 -apple-system,BlinkMacSystemFont,Roboto,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .5s}.live video{opacity:1}
+main{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;gap:14px;
+  padding:max(20px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
+#intro{margin:auto 0 0}h1{font-size:40px;font-weight:600;letter-spacing:-.035em;line-height:1.05;margin:0 0 12px}
+ul{list-style:none;padding:0;margin:0 0 12px;color:#b4b9be}li{padding:9px 0;border-top:1px solid #ffffff1c}li b{color:#f4f5f6;font-weight:500}
+#hud{position:absolute;top:max(16px,env(safe-area-inset-top));left:16px;right:16px;display:flex;justify-content:center}
+#say{display:flex;gap:9px;align-items:center;background:#0f1112cc;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-radius:16px;padding:10px 16px;font-weight:500}
+#say i{flex:none;width:9px;height:9px;border-radius:50%;background:#8b9197}.on #say i{background:#2fc272}.bad #say i{background:#ff6047}.wait #say i{background:#6f97ff}
+button{font:inherit;font-weight:600;width:100%;min-height:56px;border:0;border-radius:18px;background:#f4f5f6;color:#0f1112}
+@media(prefers-reduced-motion:reduce){video{transition:none}button:active{transform:none}}
+.live button{background:#0f1112cc;color:#f4f5f6;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);width:auto;align-self:center;padding:0 34px}
+#pairing label{display:block;font-weight:500;margin-bottom:8px}#code{font:600 26px/1 ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;width:100%;height:60px;border-radius:18px;border:1px solid #ffffff38;background:#1c1f21;color:inherit;padding:0 18px;-webkit-user-select:text;user-select:text}#pairing p{color:#b4b9be;margin:8px 0 12px}#code::placeholder{color:#8b9197}
+#aim{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}.quiet{background:none;color:#f4f5f6;border:1px solid #ffffff38}.live .quiet{display:none}#dark{position:fixed;inset:0;background:#000;color:#7c8187;display:grid;place-items:center;z-index:5}#dark p{margin:0;text-align:center;transition:translate 4s}#dark b{display:block;color:#a5abb2;font-weight:600;font-size:22px}.pairs{display:grid;grid-template-columns:1fr 1fr;gap:10px}.live .pairs{display:none}#half{display:block;text-align:center;color:#b4b9be;padding:4px}.live #half{display:none}
+.guided #say{background:#2f62e6;font-size:19px}.guided #say i{display:none}
+button:active{transform:scale(.98)}:focus-visible{outline:3px solid #6f97ff;outline-offset:3px}
+</style>
+<body>
+<video id="cam" aria-label="Camera picture" playsinline muted autoplay></video>
+<canvas id="aim" aria-hidden="true"></canvas>
+<main>
+  <div id="hud" hidden role="status"><div id="say"><i></i><span></span></div></div>
+  <section id="intro">
+    <img src="web/logo.svg" alt="" width="64" height="64" style="display:block;margin-bottom:18px">
+    <h1>Your camera builds the world on your computer</h1>
+    <ul>
+      <li><b>Walk at an easy pace.</b> Sideways and forward both work.</li>
+      <li><b>Turn slowly.</b> Take two or three seconds around a corner.</li>
+      <li><b>Keep the phone steady</b> and the room well lit.</li>
+    </ul>
+    <div id="pairing" hidden><label for="code">Code from your computer</label><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD 2345"><p>On your computer, open this site and choose <b>I’m on a computer</b>. It shows the code.</p></div>
+    <p id="err" role="alert" hidden style="color:#ff8d78;margin:0 0 12px"></p>
+  </section>
+  <button id="go">Start</button>
+  <div class="pairs"><button id="sleep" class="quiet">Sleep</button><button id="pick" class="quiet">Gallery video</button></div>
+  <a id="half" href="half.html">Half Awake: make a view by turning</a>
+  <input type="file" id="file" accept="video/*" hidden>
+</main>
+<div id="dark" role="button" tabindex="0" aria-label="Sleep is filming. Double-tap to wake." hidden><p><b></b><span></span></p></div>
+<script>
+const web = document.documentElement.dataset.web !== undefined        // on the website, pictures go straight to the computer's browser
+const $ = i => document.getElementById(i), key = new URLSearchParams(location.search).get('k') || '', cam = $('cam')
+let device = null; try { device = localStorage.wake ||= Math.random().toString(36).slice(2, 12) } catch { device = Math.random().toString(36).slice(2, 12) }
+const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { alpha: false })
+let stream, on = false, flying = 0, lock, tilt = null, failed = 0, n = 0, quality = .8, lag = 60, lastSent = 0
+
+function say(cls, text) { document.body.className = on ? 'live ' + cls : ''; if ($('say').lastChild.textContent !== text) $('say').lastChild.textContent = text }
+// Phone attitude -> camera attitude. Browser angles are Z-X'-Y'' (alpha, beta, gamma), earth z up.
+addEventListener('deviceorientation', e => { if (e.beta !== null) tilt = [e.alpha || 0, e.beta, e.gamma] })
+function attitude() {
+  if (!tilt) return {}
+  const [a, b, g] = tilt.map(x => x * Math.PI / 180), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g)
+  const R = [[ca * cg - sa * sb * sg, -sa * cb, ca * sg + sa * sb * cg], [sa * cg + ca * sb * sg, ca * cb, sa * sg - ca * sb * cg], [-cb * sg, sb, cb * cg]]
+  const t = (screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t)
+  // image right, image down and viewing direction in phone axes, turned with the screen
+  const ax = [[c, -s, 0], [-s, -c, 0], [0, 0, -1]], C = R.map(r => ax.map(v => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]))
+  const T = C[0][0] + C[1][1] + C[2][2]; let q
+  if (T > 0) { const k = Math.sqrt(T + 1) * 2; q = [(C[2][1] - C[1][2]) / k, (C[0][2] - C[2][0]) / k, (C[1][0] - C[0][1]) / k, k / 4] }
+  else { const i = C[0][0] > C[1][1] ? (C[0][0] > C[2][2] ? 0 : 2) : (C[1][1] > C[2][2] ? 1 : 2), j = (i + 1) % 3, l = (i + 2) % 3, k = Math.sqrt(1 + C[i][i] - C[j][j] - C[l][l]) * 2; q = []; q[i] = k / 4; q[j] = (C[j][i] + C[i][j]) / k; q[l] = (C[l][i] + C[i][l]) / k; q[3] = (C[l][j] - C[j][l]) / k }
+  return { q: q.map(x => +x.toFixed(5)), up: C[2].map(x => +x.toFixed(4)) }
+}
+const next = f => cam.requestVideoFrameCallback ? cam.requestVideoFrameCallback(f) : setTimeout(f, 33)
+function tick() { if (on) { next(tick); shoot() } }
+function shoot() {
+  const now = performance.now()
+  if (web && !conn?.open) return
+  if (flying >= 2 || !cam.videoWidth || now - lastSent < 30) return
+  lastSent = now; flying++; const meta = film ? { t: ++n, device: 'video' } : { t: ++n, device, ...attitude() }, r = Math.min(1, 960 / Math.max(cam.videoWidth, cam.videoHeight)), w = Math.round(cam.videoWidth * r), h = Math.round(cam.videoHeight * r)
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
+  ctx.drawImage(cam, 0, 0, w, h); canvas.toBlob(b => post(b, meta), 'image/jpeg', quality)
+}
+// ---- website: a direct, encrypted connection to the computer's browser
+let peer, conn, dial, acks = []
+const tidy = s => s.toUpperCase().replace(/[^A-Z2-9]/g, '')
+function link() {
+  clearTimeout(dial); conn?.close(); conn = null; if (!on) return
+  if (!peer || peer.destroyed) {
+    peer = new Peer({ config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] } }); peer.on('open', link)
+    peer.on('error', e => { if (e.type === 'peer-unavailable') { if (on && ++failed > 3) return end('No computer is waiting with that code. Check that the Wake page is still open there, then scan or type the code again.', true) } if (on) { clearTimeout(dial); dial = setTimeout(link, 1500) } })
+    return
+  }
+  if (!peer.open) { if (peer.disconnected) peer.reconnect(); dial = setTimeout(link, 1500); return }
+  const c = conn = peer.connect('wake-' + tidy($('code').value), { serialization: 'raw', reliable: true }); let opened = false
+  dial = setTimeout(() => { if (!opened && conn === c && on) { say('bad', 'Can’t reach your computer. Put both on the same Wi‑Fi.'); link() } }, 9000)
+  c.on('open', () => { opened = true; failed = 0; clearTimeout(dial) })
+  c.on('data', d => { const m = JSON.parse(typeof d === 'string' ? d : new TextDecoder().decode(d)); if (m.busy) return end('Another phone is already connected to that computer.'); acks.shift()?.(m) })
+  c.on('close', () => { if (conn !== c) return; for (const f of acks.splice(0)) f(null); if (on) { say('wait', 'Reconnecting'); clearTimeout(dial); dial = setTimeout(link, 1000) } })
+}
+async function direct(blob, meta) {
+  const c = conn, t = performance.now()
+  try {
+    if (!c?.open || c.dataChannel.bufferedAmount > 3e5) return
+    const h = new TextEncoder().encode(JSON.stringify(meta)), out = new Uint8Array(4 + h.length + blob.size); new DataView(out.buffer).setUint32(0, h.length, true); out.set(h, 4); out.set(new Uint8Array(await blob.arrayBuffer()), 4 + h.length)
+    if (!c.open) return
+    const d = await new Promise(r => { const f = m => { clearTimeout(k); r(m) }, k = setTimeout(() => { const i = acks.indexOf(f); if (i >= 0) acks.splice(i, 1); r(null) }, 4000); acks.push(f); c.send(out.buffer) })
+    if (!on) return
+    if (!d) { if (++failed > 5) { failed = 0; say('bad', 'Can’t reach your computer'); link() } return }
+    tell(d, performance.now() - t)
+  } finally { flying-- }
+}
+let state = '', guide = null
+function tell(d, ms) {
+  state = d.state; guide = d.guide || null; document.body.classList.toggle('guided', !!guide)
+  failed = 0; lag += (ms - lag) * .1; quality = lag > 140 ? .55 : lag > 80 ? .7 : .82
+  if (guide && d.state !== 'lost') { say('on', guide.text); document.body.classList.add('guided') } else if (d.state === 'loading') say('wait', 'Connected. Your computer is getting ready'); else if (d.state === 'lost') say('bad', 'Point back at something you filmed')
+  else say('on', d.keyframes < 3 ? 'Move to build the world' : 'Building your world')
+}
+if (web) {
+  const s = document.createElement('script'); s.src = 'web/vendor/peerjs.min.js'; document.head.append(s)
+  const show = () => { $('code').value = tidy(decodeURIComponent(location.hash.slice(1))).slice(0, 8).replace(/^(.{4})(.+)/, '$1 $2'); $('pairing').hidden = !!$('code').value }
+  show(); addEventListener('hashchange', show)
+}
+
+async function post(blob, meta) {
+  if (!blob) { flying--; return }
+  if (web) return direct(blob, meta)
+  const t = performance.now(), stop = new AbortController(), timer = setTimeout(() => stop.abort(), 4000)
+  try {
+    const r = await fetch('frame?k=' + encodeURIComponent(key), { method: 'POST', body: blob, headers: { 'X-Meta': JSON.stringify(meta) }, signal: stop.signal })
+    if (r.status === 403) { end('This link has expired. Scan the code on your Mac again.'); return }
+    const d = await r.json()
+    if (!on) return
+    if (r.status === 409) say('bad', 'Another phone is connected'); else tell(d, performance.now() - t)
+  } catch { if (on && ++failed > 5) say('bad', 'Can’t reach your Mac') } finally { clearTimeout(timer); flying-- }
+}
+// a video from the gallery plays through the same pipe; it waits while the computer is not ready
+let film = null
+$('pick').onclick = () => { if (web && tidy($('code').value).length !== 8) { $('pairing').hidden = false; $('code').focus(); return end('Type the 8 characters shown on your computer, then choose a video.') } $('file').click() }
+$('file').onchange = async () => {
+  const f = $('file').files[0]; $('file').value = ''; if (!f) return
+  $('err').hidden = true; if (film) URL.revokeObjectURL(film); film = URL.createObjectURL(f); cam.srcObject = null; cam.src = film; cam.loop = false
+  try { await new Promise((ok, no) => { cam.onloadeddata = ok; cam.onerror = no; cam.load() }) } catch { film = null; return end('This phone’s browser can’t play that video.') }
+  begin(); cam.pause()
+}
+setInterval(() => {
+  if (!on || !film) return; const ready = (!web || conn?.open) && state && state !== 'loading'
+  if (ready && cam.paused && !cam.ended) { cam.playbackRate = .8; cam.play().catch(() => {}) } else if (!ready) { cam.pause(); shoot() }
+}, 300)
+cam.onended = () => { if (film && on) end('Done. The whole video is in your 3D world now.', false, true) }
+// the GPS arrow, drawn in perspective from the direction the computer sends
+const aim = $('aim'), pen = aim.getContext('2d'), shape = [[0, .5], [.46, .02], [.17, .02], [.17, -.5], [-.17, -.5], [-.17, .02], [-.46, .02]]; let dir = null, over = null
+requestAnimationFrame(function draw() {
+  requestAnimationFrame(draw); const k = Math.min(devicePixelRatio, 2), W = innerWidth * k, H = innerHeight * k; if (aim.width !== W || aim.height !== H) { aim.width = W; aim.height = H } else if (dir) pen.clearRect(0, 0, W, H)
+  if (!on || !guide || guide.here) { if (dir) pen.clearRect(0, 0, W, H); dir = null; return }
+  const mix = (a, b) => { const v = a ? a.map((x, i) => x + (b[i] - x) * .15) : b, l = Math.hypot(...v) || 1; return v.map(x => x / l) }; dir = mix(dir, guide.dir); over = mix(over, guide.up)
+  const s = [dir[1] * over[2] - dir[2] * over[1], dir[2] * over[0] - dir[0] * over[2], dir[0] * over[1] - dir[1] * over[0]], f = H * .9, up = .09
+  const at = (x, y, z) => { const p = [0, 1, 2].map(i => [0, -.62, -2.6][i] + (s[i] * x + dir[i] * y + over[i] * z) * .95); return [W / 2 + p[0] / -p[2] * f, H / 2 - p[1] / -p[2] * f, p[2]] }
+  const face = (pts, col) => { pen.beginPath(); pts.forEach((p, i) => i ? pen.lineTo(p[0], p[1]) : pen.moveTo(p[0], p[1])); pen.closePath(); pen.fillStyle = pen.strokeStyle = col; pen.lineWidth = 2 * k; pen.lineJoin = 'round'; pen.fill(); pen.stroke() }
+  const top = shape.map(([x, y]) => at(x, y, up)), low = shape.map(([x, y]) => at(x, y, -up)), sides = shape.map((_, i) => { const j = (i + 1) % shape.length; return [top[i], top[j], low[j], low[i]] }).sort((a, b) => a.reduce((t, p) => t + p[2], 0) - b.reduce((t, p) => t + p[2], 0))
+  face(low, '#16337e'); sides.forEach((q, i) => face(q, i % 2 ? '#1d43a6' : '#234fc0')); face(top, '#4c7bff')
+})
+async function awake() { try { lock = await navigator.wakeLock?.request('screen') } catch {} }
+function end(msg, retype, good) { on = false; wakeUp(); state = ''; guide = null; cam.pause(); clearTimeout(dial); peer?.destroy(); peer = conn = null; for (const f of acks.splice(0)) f(null); if (retype) $('pairing').hidden = false; stream?.getTracks().forEach(t => t.stop()); stream = null; lock?.release?.(); document.body.className = ''; $('hud').hidden = true; $('intro').hidden = false; $('go').textContent = n ? 'Start again' : 'Start'; $('err').hidden = !msg; $('err').textContent = msg || ''; $('err').style.color = good ? '#7fdca5' : '#ff8d78' }
+$('go').onclick = async () => {
+  if (on) return end()
+  $('err').hidden = true
+  if (web && tidy($('code').value).length !== 8) { $('pairing').hidden = false; $('code').focus(); return end('Type the 8 characters shown on your computer.') }
+  try { await DeviceOrientationEvent?.requestPermission?.() } catch {}        // iPhone asks; the app also works without it
+  if (!navigator.mediaDevices) return end('The camera needs a secure page. Open the https link from the code on your computer.')
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } } }) }
+  catch (e) { return end(e.name === 'NotAllowedError' ? 'Camera access is off. Allow it for this page in your browser settings, then tap Start.' : 'The camera didn’t open. Close other camera apps and try again.') }
+  if (film) { URL.revokeObjectURL(film); film = null; cam.removeAttribute('src') }
+  cam.srcObject = stream; await cam.play().catch(() => {}); begin()
+}
+// Sleep: the phone rides on something that moves. The screen goes dark, filming goes on, and it stops by itself when the ride is over.
+const STILL = 180, tiny = Object.assign(document.createElement('canvas'), { width: 24, height: 18 }).getContext('2d', { willReadFrequently: true })
+let nap = null
+function doze() {
+  const t = Date.now(); nap = { from: t + 8000, moved: t + 8000, was: null, mark: 0 }; $('dark').hidden = false; $('dark').focus?.()
+  nap.timer = setInterval(() => {
+    const now = Date.now(), b = $('dark').querySelector('b'), s = $('dark').querySelector('span'); if (!on) return wakeUp()
+    if (now < nap.from) { b.textContent = 'Set the phone down'; s.textContent = `Camera facing forward. Sleep starts in ${Math.ceil((nap.from - now) / 1000)}`; return }
+    tiny.drawImage(cam, 0, 0, 24, 18); const d = tiny.getImageData(0, 0, 24, 18).data; let e = 0; if (nap.was) for (let i = 1; i < d.length; i += 4) e += Math.abs(d[i] - nap.was[i])
+    if (!nap.was || e / 432 > 7) { nap.was = d; nap.moved = now }                        // compared with the last picture that differed, so slow rides count too
+    const m = Math.floor((now - nap.from) / 60000), q = String(Math.floor((now - nap.from) / 1000) % 60).padStart(2, '0')
+    b.textContent = `Sleep ${m}:${q}`; s.textContent = !state ? 'Looking for your computer' : state === 'loading' ? 'Your computer is getting ready' : state === 'lost' ? 'Looking for a place it knows' : 'Filming. Double-tap to wake.'
+    if (now > nap.mark) { nap.mark = now + 20000; $('dark').firstElementChild.style.translate = `${Math.random() * 60 - 30}px ${Math.random() * 300 - 150}px` }     // no burn-in
+    if (state && state !== 'loading' && now - nap.moved > STILL * 1000) { const took = Math.max(1, Math.round((nap.moved - nap.from) / 60000)); end(`Sleep is done. It filmed for about ${took} min and stopped because nothing moved.`, false, true) }
+  }, 500)
+}
+function wakeUp() { if (!nap) return; clearInterval(nap.timer); nap = null; $('dark').hidden = true }
+let tapped = 0; $('dark').onclick = () => { const t = Date.now(); if (t - tapped < 450) wakeUp(); tapped = t }; $('dark').onkeydown = e => { if (['Enter', ' ', 'Escape'].includes(e.key)) wakeUp() }
+$('sleep').onclick = async () => { await $('go').onclick(); if (on) doze() }
+if (!web) $('half').href = 'half?k=' + encodeURIComponent(key)
+if (new URLSearchParams(location.search).has('sleep')) { $('sleep').className = ''; $('go').className = 'quiet'; document.querySelector('main').insertBefore($('sleep').parentElement, $('go')); $('sleep').parentElement.style.gridTemplateColumns = '1fr'; $('pick').hidden = true; document.querySelector('h1').textContent = 'Sleep films while you don’t'; document.querySelector('ul').innerHTML = '<li><b>Prop the phone up</b> on something that moves slowly, camera facing forward.</li><li><b>Plug it in</b> for a long ride. The screen stays on, but dark.</li><li><b>It stops by itself</b> when nothing has moved for three minutes.</li>' }
+function begin() {
+  on = true; state = ''; $('intro').hidden = true; $('hud').hidden = false; $('go').textContent = 'Stop'; failed = 0; say('wait', 'Connecting to your computer'); awake(); next(tick)
+  if (web) { if (!window.Peer) return end('The page didn’t load fully. Check your internet and reload.'); link() }
+}
+document.addEventListener('visibilitychange', () => { if (on && document.visibilityState === 'visible') { awake(); if (!film) cam.play().catch(() => {}) } })
+</script>
+</html>

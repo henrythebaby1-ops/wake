@@ -1,0 +1,79 @@
+"""The same mapping engine as on the Mac, running inside a browser worker (Pyodide).
+
+The neural network runs on the GPU in nn.js. While Python waits for it, the worker keeps
+handling video frames, so tracking continues.
+"""
+import json
+import sys
+import time
+import types
+from pathlib import Path
+
+import js
+import numpy as np
+from pyodide.ffi import run_sync, to_js
+
+# what the engine expects from the Mac and does not need here
+mx = types.ModuleType("mlx.core"); mx.get_active_memory = mx.get_cache_memory = lambda: 0; mx.clear_cache = lambda: None
+ml = types.ModuleType("mlx"); ml.core = mx
+ps = types.ModuleType("psutil"); ps.Process = lambda: types.SimpleNamespace(memory_info=lambda: types.SimpleNamespace(rss=0)); ps.virtual_memory = lambda: types.SimpleNamespace(available=0)
+sys.modules.update({"mlx": ml, "mlx.core": mx, "psutil": ps})
+
+model = types.ModuleType("wake.model"); model.CACHE = Path("/tmp"); model.MODELS = {k: dict(label=v) for k, v in dict(fast="Fast", small="Small", base="Base", basehd="Base HD").items()}
+
+
+class Model:
+    def __init__(self, key, portrait=False): self.key = key; run_sync(js.wakeLoad(key)); self.orient(portrait)
+
+    def orient(self, portrait):
+        self.portrait = portrait; long, short = js.wakeGrid.to_py()
+        self.grid = (long, short) if portrait else (short, long); self.h, self.w = self.grid[0] * 14, self.grid[1] * 14
+
+    def encode(self, rgb): return run_sync(js.wakeNet.encode(to_js(rgb.reshape(-1)), *self.grid))
+
+    def decode(self, fa, fb):
+        a, b = [np.asarray(x.to_py(), np.float32).reshape(self.h, self.w, 4) for x in run_sync(js.wakeNet.decode(fa, fb, *self.grid))]
+        return a[..., :3], a[..., 3], b[..., :3], b[..., 3]
+
+
+model.Model = Model
+sys.modules["wake.model"] = model
+
+from wake.engine import Engine  # noqa: E402
+from wake.wire import messages  # noqa: E402
+
+
+def emit(kind, p):
+    for m in messages(kind, p): js.wakeEmit(to_js(m) if isinstance(m, bytes) else m)
+
+
+engine = Engine(emit, "small", threads=False)
+
+
+def load(): engine._ensure_model()
+
+
+def frame(jpg, meta):
+    engine.arrive.append(time.time()); engine._see((jpg.to_py(), json.loads(meta)))
+
+
+def step():
+    """One mapping step, or a look for known places when mapping has nothing to do."""
+    if engine._map_next(): return True
+    job, engine.recall = engine.recall, None
+    if job is None: return False
+    engine._close_loop(*job); return True
+
+
+def stats(): return json.dumps(dict(type="stats", **{k: v for k, v in engine.stats().items() if k not in ("gpu_gb", "ram_gb", "free_gb")}))
+
+
+def command(do, on=None):
+    if do == "reset": engine.reset()
+    elif do == "carve": engine.carve = bool(on)
+    elif do == "model": engine.set_model(on)
+
+
+def debug():
+    """Keyframe positions with their frame numbers, for tools/ to score."""
+    return json.dumps([[k.t, *k.M[:3, 3].tolist()] for k in engine.kfs])

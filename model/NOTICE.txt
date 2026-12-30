@@ -1,0 +1,6 @@
+The files in this folder are DuneMASt3R (small and base) by NAVER LABS Europe, https://github.com/naver/dune,
+converted from https://huggingface.co/Aedelon/dunemast3r-models-fp16 and NAVER's DUNE ViT-B/14 448 encoder.
+
+Changes: weights rounded to 4 and 8 bits, descriptor head left out, repacked for WebGPU.
+Licence: Creative Commons Attribution-NonCommercial-ShareAlike 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/
+Non-commercial use only. The same licence applies to these changed files.

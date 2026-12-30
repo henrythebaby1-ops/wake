@@ -4,7 +4,8 @@
   "description": "A live 3D world from your phone's camera",
   "start_url": "../",
   "scope": "../",
-  "display": "standalone",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
   "background_color": "#17191b",
   "theme_color": "#17191b",
   "icons": [

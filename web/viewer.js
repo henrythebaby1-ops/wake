@@ -1,12 +1,15 @@
 import * as T from 'three'
+import { guide, save } from './guide.js'
 T.ColorManagement.enabled = false
-const $ = id => document.getElementById(id), replay = document.documentElement.dataset.replay
+const $ = id => document.getElementById(id), replay = document.documentElement.dataset.replay     // set on the website
+let got = false                                            // the website is still downloading a model
+let mode = ''                                              // on the website: computer or test
 const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z), clamp = T.MathUtils.clamp
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches
 
 // ---------------------------------------------------------------- renderer
 const canvas = $('view')
-const gl = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+const gl = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
 gl.outputColorSpace = T.LinearSRGBColorSpace; gl.autoClear = false; gl.info.autoReset = false
 const cam = new T.PerspectiveCamera(58, 1, .02, 400), world = new T.Scene(), over = new T.Scene()
 const rt = new T.WebGLRenderTarget(4, 4, { depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter })
@@ -14,8 +17,9 @@ rt.depthTexture = new T.DepthTexture(4, 4, T.UnsignedIntType)
 
 const U = { open: { value: 1 }, cut: { value: 1e6 }, soft: { value: 1 }, eye: { value: V() }, ego: { value: V() }, tube: { value: 0 }, px: { value: 1 }, size: { value: 1.1 }, now: { value: 0 } }
 // Each point is a small disc lying on its surface. Seen from behind it vanishes, so walls and ceilings never block the view inside.
-const cloudVS = `precision highp float;attribute vec4 position,color;attribute vec3 normal;uniform mat4 modelViewMatrix,projectionMatrix,modelMatrix;uniform vec3 eye,ego;
-uniform float px,size,now,open,cut,soft,tube;uniform vec3 lo,ext;uniform float rad,grow,born,reach,ms;varying vec3 c;varying vec3 f;varying vec2 r;
+// It carries the piece of the keyframe's photo that was seen there, projected back along the camera's rays.
+const cloudVS = `precision highp float;in vec4 position,color;in vec3 normal;uniform mat4 modelViewMatrix,projectionMatrix,modelMatrix;uniform vec3 eye,ego;
+uniform float px,size,now,open,cut,soft,tube;uniform vec3 lo,ext;uniform float rad,grow,born,reach,ms,photo;uniform vec2 lens,tex;out vec3 c;out vec3 f;out vec2 r;out vec2 uv0;out vec4 du;out float mixed;out float lod;
 void main(){
   vec3 p=lo+position.xyz*ext;vec4 v=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*v;
   vec3 n=normalize(mat3(modelViewMatrix)*normal),e=-normalize(v.xyz);float face=dot(n,e);
@@ -25,11 +29,19 @@ void main(){
   vec3 g=(modelMatrix*vec4(p,1.)).xyz,l=ego-eye;float k=dot(g-eye,l)/dot(l,l);s*=1.-smoothstep(cut,cut+soft,g.y);
   if(tube>0.&&k<.9)s*=smoothstep(tube*.5,tube,length(g-eye-l*clamp(k,0.,1.))/(.4+.6*max(k,0.)));
   r=v.xy/v.z;
-  gl_PointSize=min(max(2.*position.w*rad*ms*size*grow*s*px/-v.z*sqrt(1.+dot(r,r)),1.3),px*.07);
+  gl_PointSize=min(max(2.*position.w*rad*ms*size*grow*s*px/-v.z*sqrt(1.+dot(r,r)),1.3),px*.12);
   if(position.w==0.||s<.04||v.z>-.02)gl_Position=vec4(2.,2.,2.,1.);
   float w=n.z+dot(n.xy,r);if(w<0.){n=-n;w=-w;}f=vec3(n.xy,max(w,.12));        // tilt as seen along this ray
-  vec3 a=mix(vec3(.18,.38,.9),color.rgb,t);c=a*(.9+.13*abs(face));}`
-const cloudFS = `precision mediump float;varying vec3 c;varying vec3 f;varying vec2 r;void main(){vec2 q=(gl_PointCoord*2.-1.)*sqrt(1.+dot(r,r));q.y=-q.y;float d=-dot(f.xy,q)/f.z;q+=r*d;if(dot(q,q)+d*d>1.)discard;gl_FragColor=vec4(c,1.);}`
+  vec3 a=mix(vec3(.18,.38,.9),color.rgb,t);c=a;
+  float R=gl_PointSize*-v.z/(2.*px*sqrt(1.+dot(r,r)));uv0=p.xy/p.z*lens+.5;mat3 back=transpose(mat3(modelViewMatrix))/(ms*ms);
+  vec2 g1=-f.xy/f.z;vec3 A=back*vec3(vec2(1.,0.)+r*g1.x,g1.x)*R,B=back*vec3(vec2(0.,1.)+r*g1.y,g1.y)*R;
+  du=vec4((A.xy-p.xy*A.z/p.z)/p.z*lens,(B.xy-p.xy*B.z/p.z)/p.z*lens);
+  lod=log2(max(max(length(du.xy*tex),length(du.zw*tex))*2./gl_PointSize,.01));mixed=photo*t;
+  // a patch the camera only saw from the side, or from far away, turns into a smear up close: a small gap looks better
+  float graze=abs(dot(normalize(normal),normalize(p))),wide=gl_PointSize/px;
+  if(wide>mix(.025,.16,smoothstep(.1,.45,graze))&&lod<-1.6)gl_Position=vec4(2.,2.,2.,1.);}`
+const cloudFS = `precision highp float;uniform sampler2D shot;uniform vec3 gain;in vec3 c;in vec3 f;in vec2 r;in vec2 uv0;in vec4 du;in float mixed;in float lod;out vec4 o;void main(){vec2 q=(gl_PointCoord*2.-1.)*sqrt(1.+dot(r,r));q.y=-q.y;float d=-dot(f.xy,q)/f.z;vec2 k=uv0+du.xy*q.x+du.zw*q.y;q+=r*d;if(dot(q,q)+d*d>1.)discard;
+  o=vec4(mixed>0.?mix(c,textureLod(shot,clamp(k,.002,.998),lod-.35).rgb*gain,mixed):c,1.);}`
 
 // Shading from depth alone: darkens creases, closes hairline gaps, fades into the sky
 const post = new T.ShaderMaterial({
@@ -42,10 +54,10 @@ const post = new T.ShaderMaterial({
     vec3 bg=mix(low,sky,smoothstep(-.35,.25,(u.y-.5)*tilt.x+tilt.y));
     float d=z(u),s=0.,n=0.;vec3 a=vec3(0.);float dn=0.;bool e=d>nf.y*.98;float l=log2(d);
     for(int i=0;i<8;i++){float k=float(i)*.7854;vec2 q=u+vec2(cos(k),sin(k))*r*(i%2==0?1.:1.7)/res;float m=z(q);
-      if(m<nf.y*.98){n+=1.;a+=texture2D(tc,q).rgb;dn+=m;s+=max(0.,l-log2(m)-.012);}}
+      if(m<nf.y*.98){n+=1.;if(e)a+=texture2D(tc,q).rgb;dn+=m;s+=max(0.,l-log2(m)-.012);}}
     if(e&&n<5.){gl_FragColor=vec4(bg,1.);return;}
     vec3 c=e?a/n:texture2D(tc,u).rgb;if(e){d=dn/n;s=0.;}
-    c*=exp(-min(s,1.6)*.42);
+    c*=exp(-min(s,1.2)*.2);
     gl_FragColor=vec4(mix(c,bg,smoothstep(far*.55,far,d)),1.);}` })
 const quad = new T.Mesh(new T.PlaneGeometry(2, 2), post); quad.frustumCulled = false
 const postScene = new T.Scene().add(quad), postCam = new T.Camera()
@@ -79,18 +91,20 @@ let unit = 1, path = [], floors = [], floor = -1.4, chunks = new Map(), poses = 
 const egoP = V(), egoQ = new T.Quaternion(), fwd = V()
 const flip = new T.Matrix4().makeScale(1, -1, -1)     // camera axes: y down, z forward -> three's y up, z back
 function clear() {
-  chunks.forEach(c => { world.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose() })
+  way.clear()
+  chunks.forEach(drop)
   chunks.clear(); path = []; floors = []; poses = []; pose = null; hasEgo = false; ego.visible = foot.visible = false; total = 0; floor = -1.4; drawTrail()
 }
 function addChunk(h, buf, at) {
-  const old = chunks.get(h.id); if (old) { world.remove(old.mesh); old.mesh.geometry.dispose(); old.mesh.material.dispose(); total -= old.n }
+  const old = chunks.get(h.id); if (old) { drop(old); total -= old.n }
   const q = new Uint16Array(buf, at, h.n * 4), g = new T.BufferGeometry()
   g.setAttribute('position', new T.BufferAttribute(q, 4, true)); g.setAttribute('color', new T.BufferAttribute(new Uint8Array(buf, at + h.n * 8, h.n * 4), 4, true)); g.setAttribute('normal', new T.BufferAttribute(new Int8Array(buf, at + h.n * 12, h.n * 4), 4, true))
   const lo = V(...h.lo), ext = V(...h.size); g.boundingSphere = new T.Sphere(lo.clone().addScaledVector(ext, .5), ext.length() / 2)
-  if (!chunks.size && h.n) unit = clamp(h.r50 * 260 / 3, .05, 50)
-  const mesh = new T.Points(g, new T.RawShaderMaterial({ vertexShader: cloudVS, fragmentShader: cloudFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, rad: { value: h.rad }, grow: { value: 1 }, born: { value: calm ? -99 : U.now.value }, reach: { value: Math.max(ext.z, .01) }, ms: { value: 1 } } }))
+  if (!chunks.size && h.n) unit = clamp(h.r50 * 200 / 3, .05, 50)
+  const mesh = new T.Points(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: cloudVS, fragmentShader: cloudFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, rad: { value: h.rad }, grow: { value: 1 }, born: { value: calm ? -99 : U.now.value }, reach: { value: Math.max(ext.z, .01) }, ms: { value: 1 }, photo: { value: 0 }, lens: { value: new T.Vector2(...h.lens || [1, 1]) }, tex: { value: new T.Vector2(1, 1) }, shot: { value: blank }, gain: { value: V(...h.gain || [1, 1, 1]) } } }))
   mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(h.m); mesh.frustumCulled = false
-  const c = { mesh, n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); chunks.set(h.id, c); world.add(mesh); total += h.n
+  const c = { h, mesh, n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); chunks.set(h.id, c); world.add(mesh); total += h.n
+  if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
   // floor height near the camera, for the trail
   if (h.n > 500) {
     const p = V(), o = V().setFromMatrixPosition(mesh.matrix), ys = []
@@ -98,6 +112,17 @@ function addChunk(h, buf, at) {
     if (ys.length > 40) { const y = ys.sort((a, b) => a - b)[ys.length * .06 | 0]; if (y < -.25 * unit) floor += (y - floor) * (floors.length ? .25 : 1) }
   }
 }
+// Photos are kept smaller in very large worlds, so graphics memory stays bounded
+const blank = new T.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); blank.needsUpdate = true
+async function develop(c, blob) {
+  let b = await createImageBitmap(blob).catch(() => null); if (!b) return
+  const most = c.n < 4000 || chunks.size > 220 ? 400 : chunks.size > 90 ? 640 : 960, k = most / Math.max(b.width, b.height)
+  if (k < 1) { const s = await createImageBitmap(b, { resizeWidth: Math.round(b.width * k), resizeHeight: Math.round(b.height * k), resizeQuality: 'medium' }); b.close(); b = s }
+  if (!world.children.includes(c.mesh)) return b.close()
+  const t = new T.Texture(b); t.flipY = false; t.generateMipmaps = true; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.needsUpdate = true; t.onUpdate = () => { t.onUpdate = null; b.close() }
+  const u = c.mesh.material.uniforms; u.tex.value.set(b.width, b.height); u.shot.value = c.photo = t; c.fade = U.now.value; gl.initTexture(t)
+}
+function drop(c) { world.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose(); c.photo?.dispose() }
 function place(c) { c.mesh.matrixWorldNeedsUpdate = true; const s = Math.hypot(...c.mesh.matrix.elements.slice(0, 3)); c.ms = c.mesh.material.uniforms.ms.value = s; c.ball.copy(c.mesh.geometry.boundingSphere).applyMatrix4(c.mesh.matrix) }
 function hide(id, idx) {
   const c = chunks.get(id); if (!c) return; const a = c.mesh.geometry.attributes.position
@@ -219,26 +244,32 @@ function govern(ms) {
 }
 let shown = ''
 function fit() {
-  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, 2) * clamp(.45 + gov.q * .55, .5, 1), step = Math.round(r * 8) / 8, key = [w, h, step].join(); if (key === shown) return; shown = key
-  gl.setPixelRatio(Math.min(devicePixelRatio, 2)); gl.setSize(w, h, false); cam.aspect = w / h; rt.setSize(w * step | 0, h * step | 0); post.uniforms.res.value.set(rt.width, rt.height); post.uniforms.r.value = Math.max(1, step * .9)
+  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, 2) * clamp(.4 + gov.q * .35, .45, .75), step = Math.round(r * 8) / 8, key = [w, h, step].join(); if (key === shown) return; shown = key
+  gl.setPixelRatio(Math.min(devicePixelRatio, 1.5)); gl.setSize(w, h, false); cam.aspect = w / h; rt.setSize(w * step | 0, h * step | 0); post.uniforms.res.value.set(rt.width, rt.height); post.uniforms.r.value = Math.max(1, step * .9)
 }
 const fr = new T.Frustum()
 function detail() {
   U.px.value = rt.height / 2 / Math.tan(cam.fov * Math.PI / 360); fr.setFromProjectionMatrix(m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
-  const list = []; let sum = 0
+  const list = []; let sum = 0, i = 0
   chunks.forEach(c => {
     if (!(c.mesh.visible = c.n > 0 && fr.intersectsSphere(c.ball))) return
     const d = Math.max(c.ball.center.distanceTo(cam.position) - c.ball.radius * .75, .4 * unit), px = c.r50 * c.ms * U.px.value * 2.2 / d
-    c.f = clamp(px * px * .8, .04, 1); sum += c.n * c.f; list.push(c)
+    // photos keep the detail, so fewer and larger discs do
+    c.f = clamp(px * px * (c.photo ? .02 : .8), .06, 1); c.d = d; sum += c.n * c.f; list.push(c)
   })
-  const budget = 1.9e6 * gov.q, k = Math.min(1, budget / Math.max(sum, 1)); gov.drawn = 0
-  for (const c of list) { const f = c.f * k, n = Math.ceil(c.n * f); c.mesh.geometry.setDrawRange(0, n); c.mesh.material.uniforms.grow.value = Math.min(3.2, 1 / Math.sqrt(f)); gov.drawn += n }
+  const budget = 6.5e5 * Math.max(gov.q, .4), k = Math.min(1, budget / Math.max(sum, 1)); gov.drawn = 0
+  list.sort((a, b) => a.d - b.d)                             // nearest first: hidden surface is skipped early
+  for (const c of list) { c.mesh.renderOrder = i++; const f = c.f * k, n = Math.ceil(c.n * f); c.mesh.geometry.setDrawRange(0, n); c.mesh.material.uniforms.grow.value = Math.min(4.5, 1 / Math.sqrt(f)); gov.drawn += n; if (c.fade) { const u = c.mesh.material.uniforms.photo; u.value = Math.min(1, (U.now.value - c.fade) * 3); if (u.value === 1) c.fade = 0 } }
 }
+const way = guide({
+  over, cam, get chunks() { return chunks }, get path() { return path }, get floors() { return floors }, get floor() { return floor }, get unit() { return path.length > 2 ? clamp(-floor / 1.45, .3, 4) : unit },      // one metre, judging by how high a phone is held
+  me: () => ({ p: hasEgo ? egoP : path.at(-1) || egoP, q: egoQ }), inside: () => rig.eyes > .5, dark: () => dark.matches, toast: m => toast(m), tell: g => send({ do: 'guide', guide: g })
+})
 let last = performance.now()
 function frame(now) {
   requestAnimationFrame(frame); const ms = now - last, dt = Math.min(ms / 1000, .1); last = now; U.now.value = now / 1000; govern(ms); fit()
   for (let i = moving.length; i--;) { const m = moving[i], k = clamp((U.now.value - m.t) / .8, 0, 1), e = k * k * (3 - 2 * k); for (let j = 0; j < 16; j++) m.c.mesh.matrix.elements[j] = m.a.elements[j] + (m.b.elements[j] - m.a.elements[j]) * e; place(m.c); if (k === 1) moving.splice(i, 1) }
-  glide(now, dt); drive(dt)
+  glide(now, dt); drive(dt); way.frame(now, dt, calm)
   cam.near = .02 * unit; cam.far = 120 * unit; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); detail()
   const pu = post.uniforms; pu.nf.value.set(cam.near, cam.far); pu.far.value = 90 * unit; pu.tilt.value.set(cam.fov / 57.3, Math.asin(clamp(fwd.set(0, 0, -1).applyQuaternion(cam.quaternion).y, -1, 1)))
   U.eye.value.copy(cam.position); U.ego.value.copy(rig.mode === 'free' ? rig.target : egoP); U.soft.value = .12 * unit
@@ -252,12 +283,12 @@ requestAnimationFrame(frame)
 setInterval(() => { const t = performance.now(); gov.fps = gov.n * 1000 / (t - gov.t); gov.t = t; gov.n = 0; stats(); gov.worst = 0 }, 1000)
 
 // ---------------------------------------------------------------- interface
-const BLURB = { small: 'Fastest. Best for walking.', base: 'Sharper, about half the speed.', full: 'Best geometry. Move slowly.' }
+const BLURB = { fast: 'Quickest updates, less detail.', small: 'Best balance for walking.', smallhd: 'Finer detail, about half the speed.', base: 'Steadier shapes, about half the speed.', basehd: 'Finest shapes. Move slowly.', full: 'Best geometry. Move slowly.' }
 let S = {}, hint = null
 function toast(m) { $('toast').textContent = m; clearTimeout(hint); hint = setTimeout(() => $('toast').textContent = '', 4500) }
 function status() {
-  if (replay) return
-  const el = $('status'), [c, m] = S.loading ? ['busy', 'Loading the model'] : S.off ? ['bad', 'Wake has stopped on this Mac. Start it again.'] : !S.model ? ['busy', 'Starting up'] :
+  if (replay && mode !== 'computer') return
+  const el = $('status'), [c, m] = S.fail ? ['bad', S.fail] : S.get ? ['busy', S.get] : S.loading ? ['busy', 'Loading the model'] : S.off ? ['bad', 'Wake has stopped on this Mac. Start it again.'] : !S.model ? ['busy', 'Starting up'] :
     S.state === 'lost' ? ['bad', 'Lost the way. Point the phone at something already mapped.'] : S.state === 'paused' ? ['', chunks.size ? 'Phone paused. The world is still here.' : 'Phone paused'] : S.state === 'tracking' ? ['on', 'Mapping live'] : ['', 'Waiting for your phone']
   if (el.className !== c) el.className = c; const s = el.lastElementChild; if (s.textContent !== m) s.textContent = m
 }
@@ -278,7 +309,58 @@ $('more').onclick = () => { const p = $('panel'); p.hidden = !p.hidden; if (!p.h
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('panel').hidden && !$('pair').open) { $('more').click(); $('more').focus() } })
 $('cutaway').onchange = e => U.open.value = +e.target.checked
 $('size').oninput = e => U.size.value = +e.target.value; $('carve').onchange = e => send({ do: 'carve', on: e.target.checked })
-$('save').onclick = () => location.href = 'world.ply'
+$('save').onclick = () => {
+  const parts = [], p = V(); let n = 0
+  chunks.forEach(c => {
+    const a = c.mesh.geometry.attributes, q = a.position.array, k = a.color.array, u = c.mesh.material.uniforms, out = new DataView(new ArrayBuffer(c.n * 15)); let o = 0
+    for (let i = 0; i < c.n * 4; i += 4) { if (!q[i + 3]) continue; p.set(q[i], q[i + 1], q[i + 2]).divideScalar(65535).multiply(u.ext.value).add(u.lo.value).applyMatrix4(c.mesh.matrix); out.setFloat32(o, p.x, true); out.setFloat32(o + 4, p.y, true); out.setFloat32(o + 8, p.z, true); out.setUint8(o + 12, k[i]); out.setUint8(o + 13, k[i + 1]); out.setUint8(o + 14, k[i + 2]); o += 15; n++ }
+    parts.push(out.buffer.slice(0, o))
+  })
+  if (!n) return toast('There is nothing to save yet.')
+  save(new Blob([`ply\nformat binary_little_endian 1.0\nelement vertex ${n}\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n`, ...parts]), `wake-${new Date().toISOString().slice(0, 10)}.ply`)
+}
+// a whole world in one file: the same messages the engine sends, so opening it is replaying it
+let opened = false
+const packed = (h, ...parts) => { const j = new TextEncoder().encode(JSON.stringify(h)), pad = new Uint8Array(4 + Math.ceil(j.length / 4) * 4).fill(32); new DataView(pad.buffer).setUint32(0, pad.length - 4, true); pad.set(j, 4); const b = new Blob([pad, ...parts]), n = new Uint32Array([0, b.size]); return [n, b] }
+$('keep').onclick = () => {
+  if (!chunks.size) return toast('There is nothing to save yet.'); const out = []
+  chunks.forEach(c => { const a = c.mesh.geometry.attributes; out.push(...packed({ ...c.h, m: [...c.mesh.matrix.elements], photo: c.shot?.size || 0 }, a.position.array, a.color.array, a.normal.array, ...(c.shot ? [c.shot] : []))) })
+  out.push(...packed({ type: 'path', all: path.map(p => [p.x, p.y, p.z]), floors: path.map((_, i) => floors[i] ?? floor) })); if (pose) out.push(...packed(pose))
+  save(new Blob(['WAKE0001', ...out]), `world-${new Date().toISOString().slice(0, 10)}.wake`)
+}
+$('unpack').onclick = () => $('pack').click(); $('pack').onchange = () => { const f = $('pack').files[0]; $('pack').value = ''; if (f) unpack(f) }
+async function unpack(f) {
+  const b = await f.arrayBuffer(), v = new DataView(b); if (text.decode(new Uint8Array(b, 0, Math.min(8, b.byteLength))) !== 'WAKE0001') return toast('That isn’t a saved Wake world.')
+  if (chunks.size && !opened && !confirm('Opening a saved world replaces the one on screen. Save this one first if you want to keep it.')) return
+  tape++; reel?.pause(); reel = null; if (mode !== 'test') send({ do: 'reset' }); await new Promise(r => setTimeout(r, 400)); clear(); opened = false; dismissed = true; $('pair').close()
+  try { for (let at = 8; at + 8 <= b.byteLength;) { const n = v.getUint32(at + 4, true); binary(b.slice(at + 8, at + 8 + n)); at += 8 + n } } catch (e) { console.error(e); return toast('Part of that file is damaged. What could be read is shown.') } finally { opened = true }
+  toast('Opened ' + f.name)
+}
+// a video from this computer, played into the engine as if a phone were filming
+let reel = null
+$('film').onclick = () => $('file').click()
+$('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; if (f && (!chunks.size || confirm('Opening a video starts a new world. Save this one first if you want to keep it.'))) film(f) }
+addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const w = [...e.dataTransfer.files].find(f => f.name.endsWith('.wake')); if (w) return unpack(w); const f = [...e.dataTransfer.files].find(f => f.type.startsWith('video/')); if (!f || (replay && mode !== 'computer')) return; if (!chunks.size || confirm('Opening a video starts a new world. Save this one first if you want to keep it.')) film(f) })
+async function film(file) {
+  reel?.pause(); const v = reel = document.createElement('video'), c = document.createElement('canvas'), x = c.getContext('2d', { alpha: false }); v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(file)
+  dismissed = true; $('pair').close(); let n = 0, busy = false, ended = false
+  try { await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = no }) } catch { return toast('This browser can’t play that video. Try an MP4.') }
+  if (chunks.size) send({ do: 'reset' }); toast('Building from ' + file.name); v.onended = () => { ended = true; toast('End of the video. Look around.') }
+  const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight)); c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k); let was = -1
+  while (reel === v && !ended) {
+    const live = S.model && !S.loading && !S.get && !S.fail; if (S.fail) break
+    if (live && v.paused && !v.ended) await v.play().catch(() => {}); if (!live && !v.paused) v.pause()
+    v.playbackRate = clamp(450 / (S.model_ms || 450), .4, 1)                       // slower computers get more time per metre
+    if (live && !busy && v.currentTime !== was) { was = v.currentTime; busy = true; x.drawImage(v, 0, 0, c.width, c.height); c.toBlob(async b => { if (reel === v) picture(await b.arrayBuffer(), { t: ++n, device: 'video' }); busy = false }, 'image/jpeg', .85) }
+    await new Promise(r => setTimeout(r, 45))
+  }
+  URL.revokeObjectURL(v.src)
+}
+const picture = (jpg, meta) => engine ? engine.picture(jpg, meta) : ws?.readyState === 1 && ws.send(jpg)
+// keep the screen on while mapping
+let lamp = null
+async function awake() { const on = S.state === 'tracking' || S.phone; if (on && !lamp && document.visibilityState === 'visible') { lamp = await navigator.wakeLock?.request('screen').catch(() => null) ?? null; lamp?.addEventListener('release', () => lamp = null) } else if (!on && lamp) lamp.release() }
+setInterval(awake, 5000)
 let sure = 0; $('reset').onclick = e => { if (sure) { send({ do: 'reset' }); done() } else { e.target.textContent = 'Erase world?'; sure = setTimeout(done, 3000) } function done() { clearTimeout(sure); sure = 0; e.target.textContent = 'Start over' } }
 let dismissed = false; $('connect').onclick = () => { $('pair').showModal(); $('later').focus() }; $('later').onclick = () => { dismissed = true; $('pair').close() }; $('pair').addEventListener('cancel', () => dismissed = true)
 let seen = false
@@ -293,30 +375,32 @@ const text = new TextDecoder()
 function binary(buf, off = 0) { const n = new DataView(buf).getUint32(off, true); handle(JSON.parse(text.decode(new Uint8Array(buf, off + 4, n))), buf, off + 4 + n) }
 function handle(d, buf, at) {
   switch (d.type) {
-    case 'chunk': addChunk(d, buf, at); break
+    case 'chunk': if (opened) { opened = false; clear(); toast('A new world has started. The one you opened is still in its file.') } addChunk(d, buf, at); break
     case 'hide': hide(d.id, new Uint32Array(buf, at, d.n)); break
     case 'video': video(buf, at); break
     case 'pose': onPose(d); break
-    case 'path': if (d.all) { path = d.all.map(p => V(...p)); floors = [] } else { path.push(V(...d.add)); floors.push(floor) } drawTrail(); break
+    case 'path': if (d.all) { path = d.all.map(p => V(...p)); floors = d.floors || []; if (d.floors?.length) floor = d.floors.at(-1) } else { path.push(V(...d.add)); floors.push(floor) } drawTrail(); break
     case 'poses': correct(d); break
     case 'reset': clear(); break
     case 'loading': S.loading = true; status(); break
-    case 'loaded': S.loading = false; mark(d.model); status(); break
-    case 'error': S.loading = false; toast(d.message); break
+    case 'loaded': S.loading = false; S.get = null; got = false; mark(d.model); status(); break
+    case 'error': S.loading = false; S.get = null; got = false; toast(d.message); break
     case 'hello': models(d.models, d.want); $('carve').checked = d.carve; $('qr').src = 'qr.svg'; clear(); S = {}; break
-    case 'stats': S = { loading: S.loading && d.model !== d.want, ...d }; status(); if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
+    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, ...d }; status(); if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
   }
 }
-let ws; const send = d => ws?.readyState === 1 && ws.send(JSON.stringify(d))
+let ws, engine; const send = d => engine ? engine.send(d) : ws?.readyState === 1 && ws.send(JSON.stringify(d))
 function dial() {
   ws = new WebSocket(`ws://${location.host}/ws`); ws.binaryType = 'arraybuffer'
   ws.onmessage = e => typeof e.data === 'string' ? handle(JSON.parse(e.data)) : binary(e.data)
   ws.onclose = () => { S = { off: true }; status(); setTimeout(dial, 1500) }
 }
+let tape = 0
 async function play(url) {
+  const me = ++tape
   const root = document.documentElement, repo = root.dataset.repo
-  $('models').closest('section').hidden = true; $('save').parentElement.hidden = true; $('carve').closest('label').hidden = true
-  if (repo) { $('connect').textContent = 'Get the Mac app'; $('connect').onclick = () => location.href = repo } else $('connect').hidden = true
+  $('models').closest('section').hidden = true; $('reset').hidden = true; $('carve').closest('label').hidden = true
+  if (repo) { $('connect').textContent = 'Get the code'; $('connect').onclick = () => location.href = repo } else $('connect').hidden = true
   const note = t => { $('status').className = 'on'; $('status').lastElementChild.textContent = t }
   S = { model: 'demo', state: 'tracking' }; $('status').className = 'busy'; $('status').lastElementChild.textContent = 'Loading a recorded walk'
   const r = await fetch(url); if (!r.ok) { $('status').className = 'bad'; $('status').lastElementChild.textContent = 'The recorded walk didn’t load. Reload the page to try again.'; return }
@@ -332,14 +416,52 @@ async function play(url) {
     const dv = new DataView(head), t = dv.getUint32(0, true), body = await take(dv.getUint32(4, true)); if (!body) break
     if (clock === null) { clock = performance.now() - t; note('Recorded test walk') }
     const wait = t - (performance.now() - clock); if (wait > 4) await new Promise(r => setTimeout(r, wait)); else if (wait < -250) clock -= wait
+    if (tape !== me) return
     binary(body)
   }
   note('End of the walk. Look around.')
 }
-window.wake = { path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
+window.wake = { unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
 // install as an app
 let offer = null
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; $('install').hidden = false })
 addEventListener('appinstalled', () => { offer = null; $('install').hidden = true; toast('Wake is installed.') })
 $('install').onclick = async () => { if (!offer) return; const o = offer; offer = null; $('install').hidden = true; o.prompt(); await o.userChoice }
-if (replay) play(replay).then(() => navigator.serviceWorker?.register('sw.js')).catch(() => {}); else dial()
+
+// ---------------------------------------------------------------- the website: pick what this device is
+async function map() {
+  const { live, obstacle } = await import('./live.js'), no = await obstacle(); if (no) return no
+  mode = 'computer'; $('home').hidden = false
+  models({ fast: 'Fast', small: 'Small', base: 'Base', basehd: 'Base HD' }, 'small')
+  $('pairTitle').textContent = 'Connect your phone'; $('qr').hidden = true
+  const steps = html => $('pair').querySelector('ol').innerHTML = html
+  steps('<li>Getting a code…</li>'); $('pair').showModal(); $('later').focus(); S = { get: 'Getting the 3D model' }; status()
+  const fail = why => { S = { fail: why === 'gpu' ? 'This computer’s graphics chip can’t run the 3D model.' : why === 'lost' ? 'The graphics chip stopped responding. Reload the page.' : 'The 3D engine didn’t start. Check your internet and reload the page.' }; $('pair').close(); status(); console.error(why) }
+  engine = await live({ handle, binary, on: {
+    progress(f, n) { if (!S.fail) { got = f < 1; S.get = f < 1 ? `Getting the 3D model: ${Math.floor(f * 100)}% of ${Math.round(n / 1e6)} MB` : 'Starting the 3D engine'; status() } },
+    ready() { S.get = null; S.loading = false; status() }, linked() { seen = true; $('pair').close() }, fail,
+    offline(is) { if (is) steps('<li>The pairing service can’t be reached. Check your internet. Trying again…</li>') },
+    code(code, link, picture) {
+      $('qr').src = picture; $('qr').hidden = false; const url = link.replace(/^https?:\/\//, '').replace(/phone\.html#.*/, '')
+      steps('<li>Put both on the same Wi‑Fi.</li><li>Scan the code with your phone’s camera and open the link.</li><li>Tap <b>Start</b> and walk.</li>')
+      const p = $('typed') || $('pair').querySelector('ol').insertAdjacentElement('afterend', Object.assign(document.createElement('p'), { id: 'typed' })); p.replaceChildren('Can’t scan? On your phone open ', Object.assign(document.createElement('b'), { textContent: url }), ', choose I’m on a phone and type ', Object.assign(document.createElement('b'), { className: 'code', textContent: code }))
+    } } }).catch(e => { fail(String(e)); return null })
+}
+async function choose(as) {
+  $('sorry').hidden = true
+  if (as === 'phone') { location.href = 'phone.html'; return }
+  if (as === 'computer') {
+    const no = await map(); if (no) { $('sorry').textContent = no; $('sorry').hidden = false; if (!$('start').open) $('start').showModal(); return }
+  } else { mode = 'test'; $('home').hidden = false; play(replay).then(() => navigator.serviceWorker?.register('sw.js')).catch(() => {}) }
+  $('start').close()
+}
+if (!replay) { $('more-programs').hidden = false; dial() }
+else {
+  const as = new URLSearchParams(location.search).get('as')
+  if (/Android|iPhone|iPad|Mobi/.test(navigator.userAgent)) $('start').querySelector('.ways').prepend($('start').querySelector('[data-as=phone]'))
+  $('status').parentElement.hidden = false; $('status').lastElementChild.textContent = 'Ready'; $('status').className = ''
+  $('start').addEventListener('cancel', e => e.preventDefault())
+  $('start').onclick = e => { const b = e.target.closest('[data-as]'); if (b) choose(b.dataset.as) }
+  $('home').onclick = () => location.href = './'
+  if (['computer', 'phone', 'test'].includes(as)) choose(as); else { $('start').showModal(); $('start').querySelector('[data-as]').focus({ focusVisible: false }) }
+}
