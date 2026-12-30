@@ -2,9 +2,11 @@
 <html lang="en">
 <meta charset="utf-8">
 <title>Wake camera</title>
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0f1112">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple.png">
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
 html,body{height:100%;margin:0;overflow:hidden;background:#0f1112;color:#f4f5f6;font:17px/1.4 -apple-system,BlinkMacSystemFont,Roboto,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
@@ -17,14 +19,16 @@ ul{list-style:none;padding:0;margin:0 0 12px;color:#b4b9be}li{padding:9px 0;bord
 #say{display:flex;gap:9px;align-items:center;background:#0f1112cc;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-radius:16px;padding:10px 16px;font-weight:500}
 #say i{flex:none;width:9px;height:9px;border-radius:50%;background:#8b9197}.on #say i{background:#2fc272}.bad #say i{background:#ff6047}.wait #say i{background:#6f97ff}
 button{font:inherit;font-weight:600;width:100%;min-height:56px;border:0;border-radius:18px;background:#f4f5f6;color:#0f1112}
+@media(prefers-reduced-motion:reduce){video{transition:none}button:active{transform:none}}
 .live button{background:#0f1112cc;color:#f4f5f6;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);width:auto;align-self:center;padding:0 34px}
 button:active{transform:scale(.98)}:focus-visible{outline:3px solid #6f97ff;outline-offset:3px}
 </style>
 <body>
-<video id="cam" playsinline muted autoplay></video>
+<video id="cam" aria-label="Camera picture" playsinline muted autoplay></video>
 <main>
   <div id="hud" hidden role="status"><div id="say"><i></i><span></span></div></div>
   <section id="intro">
+    <img src="logo.svg" alt="" width="64" height="64" style="display:block;margin-bottom:18px">
     <h1>Your camera builds the world on your Mac</h1>
     <ul>
       <li><b>Walk at an easy pace.</b> Sideways and forward both work.</li>

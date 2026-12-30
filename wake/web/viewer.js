@@ -142,11 +142,17 @@ function glide(now, dt) {
 // ---------------------------------------------------------------- camera rig
 const rig = { mode: 'chase', target: V(), goal: V(), head: 0, yaw: 0, yawTo: 0, pitch: .42, pitchTo: .42, dist: 3, distTo: 3, off: 0, eyes: 0, lookY: 0, lookP: 0, behind: false }
 const HOME = { chase: [.5, 3.4], top: [1.45, 9], free: [null, null], eyes: [0, null] }
+// radio buttons: one tab stop per group, arrow keys move the choice
+function tick(b, on) { b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1 }
+for (const group of [$('modes'), $('models')]) group.addEventListener('keydown', e => {
+  const s = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], all = [...group.children], i = all.indexOf(e.target.closest('button')); if (!s || i < 0) return
+  e.preventDefault(); const b = all[(i + s + all.length) % all.length]; b.click(); b.focus()
+})
 function setMode(m) {
   if (m === 'free' && rig.mode !== 'free') { rig.goal.copy(rig.mode === 'eyes' ? egoP : rig.target); if (rig.mode === 'eyes') rig.pitchTo = .3 }
   rig.mode = m; rig.off = 0; rig.lookY = rig.lookP = 0
   const [p, d] = HOME[m]; if (p !== null && m !== 'eyes') rig.pitchTo = p; if (d) rig.distTo = d * unit
-  for (const b of $('modes').children) b.setAttribute('aria-checked', b.dataset.mode === m); behind(false)
+  for (const b of $('modes').children) tick(b, b.dataset.mode === m); behind(false)
 }
 function behind(on) { if (on !== rig.behind) { rig.behind = on; if (rig.mode === 'eyes') rig.lookY = on ? Math.PI : 0; else if (rig.mode === 'free') rig.yawTo += Math.PI; else rig.off = on ? Math.PI : 0 } $('behind').setAttribute('aria-pressed', on) }
 const near = (a, b) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a))
@@ -156,6 +162,8 @@ function drive(dt) {
   if (hasEgo) { fwd.set(0, 0, -1).applyQuaternion(egoQ); if (Math.hypot(fwd.x, fwd.z) > .25) rig.head = near(rig.head, rig.head + (near(rig.head, Math.atan2(-fwd.x, -fwd.z)) - rig.head) * (1 - Math.exp(-dt * 2.6))) }
   const mv = V((held.has('d') ? 1 : 0) - (held.has('a') ? 1 : 0), (held.has('e') ? 1 : 0) - (held.has('q') ? 1 : 0), (held.has('s') ? 1 : 0) - (held.has('w') ? 1 : 0))
   if (mv.lengthSq()) { if (rig.mode !== 'free') setMode('free'); rig.goal.add(mv.applyAxisAngle(up, rig.yaw).multiplyScalar(dt * (held.has('shift') ? 3 : 1.1) * Math.max(rig.dist, unit))) }
+  const x = (held.has('arrowright') ? 1 : 0) - (held.has('arrowleft') ? 1 : 0), y = (held.has('arrowdown') ? 1 : 0) - (held.has('arrowup') ? 1 : 0), z = (held.has('-') || held.has('_') ? 1 : 0) - (held.has('+') || held.has('=') ? 1 : 0)
+  if (x || y) look(-x * dt * 420, -y * dt * 300); if (z) zoom(Math.exp(z * dt * 1.4))
   if (rig.mode !== 'free') { rig.goal.copy(egoP); if (rig.mode === 'chase' || rig.mode === 'top') rig.yawTo = rig.head + rig.off }
   const k = 1 - Math.exp(-dt * (dragging ? 30 : 7)), kt = 1 - Math.exp(-dt * 9)
   rig.yaw += (near(rig.yaw, rig.yawTo) - rig.yaw) * k; rig.pitch += (rig.pitchTo - rig.pitch) * k; rig.dist += (rig.distTo - rig.dist) * kt; rig.target.lerp(rig.goal, kt)
@@ -177,10 +185,13 @@ canvas.addEventListener('pointermove', e => {
   let dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY
   if (ptr.size === 2) { const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoom(pinch / d); pinch = d; dx /= 2; dy /= 2 }
   if (p[2] || ptr.size === 2) { if (rig.mode !== 'free') setMode('free'); const s = rig.dist * 1.1 / innerHeight; rig.goal.add(V(-dx * s, dy * s * Math.cos(rig.pitch), -dy * s * Math.sin(rig.pitch)).applyAxisAngle(up, rig.yaw)); return }
+  look(dx, dy)
+})
+function look(dx, dy) {
   const s = .0052
   if (rig.mode === 'eyes') { rig.lookY += dx * s * .7; rig.lookP = clamp(rig.lookP + dy * s * .7, -1.3, 1.3) }
   else { if (rig.mode === 'free') rig.yawTo = near(rig.yaw, rig.yawTo) - dx * s; else rig.off -= dx * s; rig.pitchTo = clamp(rig.pitchTo + dy * s, -1.2, 1.54) }
-})
+}
 for (const n of ['pointerup', 'pointercancel']) canvas.addEventListener(n, e => { ptr.delete(e.pointerId); dragging = ptr.size; pinch = 0 })
 const zoom = f => { if (rig.mode === 'eyes') { setMode('chase'); rig.dist = .3 * unit } rig.distTo = clamp(rig.distTo * f, .15 * unit, 80 * unit) }
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(clamp(e.deltaY, -80, 80) * (e.ctrlKey ? .012 : .0022))) }, { passive: false })
@@ -191,7 +202,7 @@ canvas.addEventListener('dblclick', e => {       // orbit the clicked surface
   if (best) { setMode('free'); rig.goal.copy(o).addScaledVector(m, best); rig.distTo = Math.max(best * .6, .4 * unit) }
 })
 const typing = e => e.target.closest?.('input,dialog') || e.metaKey || e.ctrlKey || e.altKey
-addEventListener('keydown', e => { if (typing(e)) return; const k = e.key.toLowerCase(); if (k === 'b' && !e.repeat) behind(!rig.behind); const i = '1234'.indexOf(k); if (i >= 0) setMode(['chase', 'eyes', 'top', 'free'][i]); held.add(k) })
+addEventListener('keydown', e => { if (typing(e)) return; const k = e.key.toLowerCase(); if (k.startsWith('arrow')) { if (e.target.closest?.('[role=radiogroup],#panel')) return; e.preventDefault() } if (k === 'b' && !e.repeat) behind(!rig.behind); const i = '1234'.indexOf(k); if (i >= 0) setMode(['chase', 'eyes', 'top', 'free'][i]); held.add(k) })
 addEventListener('keyup', e => held.delete(e.key.toLowerCase())); addEventListener('blur', () => held.clear())
 
 // ---------------------------------------------------------------- 60 fps: trade detail for smoothness, never the reverse
@@ -243,7 +254,7 @@ setInterval(() => { const t = performance.now(); gov.fps = gov.n * 1000 / (t - g
 // ---------------------------------------------------------------- interface
 const BLURB = { small: 'Fastest. Best for walking.', base: 'Sharper, about half the speed.', full: 'Best geometry. Move slowly.' }
 let S = {}, hint = null
-function toast(m) { $('toast').textContent = m; $('toast').hidden = false; clearTimeout(hint); hint = setTimeout(() => $('toast').hidden = true, 3500) }
+function toast(m) { $('toast').textContent = m; clearTimeout(hint); hint = setTimeout(() => $('toast').textContent = '', 4500) }
 function status() {
   if (replay) return
   const el = $('status'), [c, m] = S.loading ? ['busy', 'Loading the model'] : S.off ? ['bad', 'Wake has stopped on this Mac. Start it again.'] : !S.model ? ['busy', 'Starting up'] :
@@ -258,11 +269,13 @@ function stats() {
   $('stats').replaceChildren(...r.flatMap(([a, b]) => { const x = document.createElement('dt'), y = document.createElement('dd'); x.textContent = a; y.textContent = b; return [x, y] }))
 }
 function models(list, want) {
-  $('models').replaceChildren(...Object.entries(list).map(([k, label]) => { const b = document.createElement('button'), s = document.createElement('small'); b.role = 'radio'; b.dataset.key = k; b.setAttribute('aria-checked', k === want); b.append(label, s); s.textContent = BLURB[k] || ''; b.onclick = () => { mark(k); send({ do: 'model', key: k }) }; return b }))
+  $('models').replaceChildren(...Object.entries(list).map(([k, label]) => { const b = document.createElement('button'), s = document.createElement('small'); b.role = 'radio'; b.dataset.key = k; tick(b, k === want); b.append(label, s); s.textContent = BLURB[k] || ''; b.onclick = () => { mark(k); send({ do: 'model', key: k }) }; return b }))
 }
-const mark = k => { for (const b of $('models').children) b.setAttribute('aria-checked', b.dataset.key === k) }
+for (const b of $('modes').children) tick(b, b.dataset.mode === rig.mode)
+const mark = k => { for (const b of $('models').children) tick(b, b.dataset.key === k) }
 $('modes').onclick = e => e.target.dataset.mode && setMode(e.target.dataset.mode); $('behind').onclick = () => behind(!rig.behind)
-$('more').onclick = () => { const p = $('panel'); p.hidden = !p.hidden; $('more').setAttribute('aria-expanded', !p.hidden); stats() }
+$('more').onclick = () => { const p = $('panel'); p.hidden = !p.hidden; if (!p.hidden) p.scrollTop = 0; $('more').setAttribute('aria-expanded', !p.hidden); stats() }
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('panel').hidden && !$('pair').open) { $('more').click(); $('more').focus() } })
 $('cutaway').onchange = e => U.open.value = +e.target.checked
 $('size').oninput = e => U.size.value = +e.target.value; $('carve').onchange = e => send({ do: 'carve', on: e.target.checked })
 $('save').onclick = () => location.href = 'world.ply'
@@ -303,7 +316,7 @@ function dial() {
 async function play(url) {
   const root = document.documentElement, repo = root.dataset.repo
   $('models').closest('section').hidden = true; $('save').parentElement.hidden = true; $('carve').closest('label').hidden = true
-  if (repo) { $('connect').textContent = 'Get the app'; $('connect').onclick = () => location.href = repo } else $('connect').hidden = true
+  if (repo) { $('connect').textContent = 'Get the Mac app'; $('connect').onclick = () => location.href = repo } else $('connect').hidden = true
   const note = t => { $('status').className = 'on'; $('status').lastElementChild.textContent = t }
   S = { model: 'demo', state: 'tracking' }; $('status').className = 'busy'; $('status').lastElementChild.textContent = 'Loading a recorded walk'
   const r = await fetch(url); if (!r.ok) { $('status').className = 'bad'; $('status').lastElementChild.textContent = 'The recorded walk didn’t load. Reload the page to try again.'; return }
@@ -317,11 +330,16 @@ async function play(url) {
   }
   for (let head; (head = await take(8));) {
     const dv = new DataView(head), t = dv.getUint32(0, true), body = await take(dv.getUint32(4, true)); if (!body) break
-    if (clock === null) { clock = performance.now() - t; note('Recorded walk through a test building') }
+    if (clock === null) { clock = performance.now() - t; note('Recorded test walk') }
     const wait = t - (performance.now() - clock); if (wait > 4) await new Promise(r => setTimeout(r, wait)); else if (wait < -250) clock -= wait
     binary(body)
   }
   note('End of the walk. Look around.')
 }
 window.wake = { path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
-if (replay) play(replay); else dial()
+// install as an app
+let offer = null
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; $('install').hidden = false })
+addEventListener('appinstalled', () => { offer = null; $('install').hidden = true; toast('Wake is installed.') })
+$('install').onclick = async () => { if (!offer) return; const o = offer; offer = null; $('install').hidden = true; o.prompt(); await o.userChoice }
+if (replay) play(replay).then(() => navigator.serviceWorker?.register('sw.js')).catch(() => {}); else dial()

@@ -3,20 +3,26 @@
 <meta charset="utf-8">
 <title>Wake</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" media="(prefers-color-scheme:light)" content="#e6e8e9">
+<meta name="theme-color" media="(prefers-color-scheme:dark)" content="#17191b">
+<link rel="icon" href="web/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="web/icons/apple.png">
+<link rel="manifest" href="web/app.webmanifest">
 <link rel="stylesheet" href="web/viewer.css">
-<canvas id="view" tabindex="0" aria-label="3D world. Drag to look around, scroll to zoom, W A S D to move."></canvas>
+<canvas id="view" tabindex="0" role="application" aria-label="3D world" aria-describedby="keys"></canvas>
 
 <header>
-  <h1>Wake</h1>
+  <h1><img src="web/logo.svg" alt="" width="30" height="30">Wake</h1>
   <p id="status" role="status"><i></i><span>Starting up</span></p>
 </header>
 
-<nav class="top">
+<nav class="top" aria-label="App">
+  <button id="install" hidden>Install</button>
   <button id="connect">Connect phone</button>
   <button id="more" aria-expanded="false" aria-controls="panel">Details</button>
 </nav>
 
-<aside id="panel" hidden>
+<aside id="panel" aria-label="Details" hidden>
   <section>
     <h2>Model</h2>
     <div id="models" role="radiogroup" aria-label="Model"></div>
@@ -34,7 +40,7 @@
   </section>
   <section>
     <h2>Controls</h2>
-    <p class="keys">Drag to look around, scroll to zoom, right-drag to slide. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd><kbd>E</kbd> go down and up, <kbd>B</kbd> looks behind. Double-click a surface to orbit it.</p>
+    <p class="keys" id="keys">Drag or use the arrow keys to look around. Scroll or press <kbd>+</kbd><kbd>-</kbd> to zoom, right-drag to slide. <kbd>1</kbd> to <kbd>4</kbd> pick a viewpoint. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd><kbd>E</kbd> go down and up, <kbd>B</kbd> looks behind. Double-click a surface to orbit it.</p>
   </section>
 </aside>
 
@@ -50,10 +56,10 @@
   <button id="behind" aria-pressed="false">Look behind</button>
 </div>
 
-<dialog id="pair">
+<dialog id="pair" aria-labelledby="pairTitle">
   <div class="qr"><img id="qr" alt="QR code that opens the camera page on your phone" width="220" height="220"></div>
   <div>
-    <h2>Point your phone’s camera here</h2>
+    <h2 id="pairTitle">Point your phone’s camera here</h2>
     <ol>
       <li>Phone and Mac on the same Wi‑Fi.</li>
       <li>Scan the code and open the link.</li>
@@ -63,7 +69,7 @@
     <button id="later">Not now</button>
   </div>
 </dialog>
-<div id="toast" role="alert" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script type="importmap">{"imports":{"three":"./web/vendor/three.module.min.js"}}</script>
 <script type="module" src="web/viewer.js"></script>

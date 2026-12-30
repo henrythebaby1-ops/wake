@@ -22,4 +22,4 @@ wake = "wake.server:main"
 packages = ["wake"]
 
 [tool.setuptools.package-data]
-wake = ["web/*", "web/vendor/*"]
+wake = ["web/*", "web/vendor/*", "web/icons/*"]

@@ -247,7 +247,7 @@ class App:
         mac = web.Application()
         mac.add_routes([web.get("/", self.viewer), web.get("/ws", self.ws), web.get("/qr.svg", self.qr), web.get("/world.ply", self.save), web.static("/web", WEB)])
         ph = web.Application(client_max_size=3 << 20)
-        ph.add_routes([web.get("/", self.phone), web.post("/frame", self.frame)])
+        ph.add_routes([web.get("/logo.svg", lambda _: web.FileResponse(WEB / "logo.svg")), web.get("/apple.png", lambda _: web.FileResponse(WEB / "icons/apple.png")), web.get("/", self.phone), web.post("/frame", self.frame)])
         for app, host, port, tls in ((mac, "127.0.0.1", self.args.port, None), (ph, "0.0.0.0", self.args.phone_port, certificate(self.ip))):
             r = web.AppRunner(app, access_log=None); await r.setup(); await web.TCPSite(r, host, port, ssl_context=tls).start()
         url = f"http://localhost:{self.args.port}"

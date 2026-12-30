@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Wake">
+  <defs>
+    <linearGradient id="w" x1="0" y1="170" x2="0" y2="512" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity=".3"/></linearGradient>
+    <clipPath id="t"><rect width="512" height="512" rx="116"/></clipPath>
+  </defs>
+  <g clip-path="url(#t)">
+    <rect width="512" height="512" fill="#2f62e6"/>
+    <path fill="url(#w)" d="M286 150C196 176 104 218 104 296C104 380 226 392 212 512L440 512C452 372 214 366 214 292C214 252 282 236 346 204Z"/>
+    <circle cx="332" cy="164" r="84" fill="#fff" stroke="#2f62e6" stroke-width="30"/>
+  </g>
+</svg>

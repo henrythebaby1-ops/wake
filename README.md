@@ -1,3 +1,5 @@
+<img src="wake/web/logo.svg" alt="" width="72">
+
 # Wake
 
 ![A corridor rebuilt in 3D, with the path walked in blue](docs/wake.jpg)
@@ -36,6 +38,12 @@ To try it without a phone: `./start.command --video some-walk.mov`
 | **Free** | Wherever you like |
 
 Drag to look, scroll to zoom, right-drag to slide, `W A S D` to move, `Q` `E` for down and up, `B` to look behind. **Details** has the model choice, point size, and saving the world as a PLY file.
+
+## Install it as an app
+
+In Chrome or Edge, press **Install** in the viewer. In Safari, choose **File, Add to Dock**. Wake then opens in its own window. Start `./start.command` first, because the Mac still does the work. The web demo installs the same way, and also plays offline once it has been watched to the end.
+
+Everything can be done from the keyboard: `Tab` to move between controls, arrow keys to look around, `+` and `-` to zoom, `1` to `4` for the viewpoints, `Esc` to close Details. Wake follows your system's reduced motion, contrast and transparency settings.
 
 ## Which model
 
