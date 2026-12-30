@@ -6,6 +6,8 @@ Your phone streams what its camera sees. Your Mac turns it into a 3D world while
 
 Everything runs on the Mac. No video leaves your network.
 
+[Explore a recorded walk in your browser](https://henrythebaby1-ops.github.io/wake/) (25 MB, a computer-rendered test building).
+
 ## Start
 
 You need a Mac with Apple silicon (built and measured on an M1 with 16 GB), and a phone on the same Wi-Fi.
