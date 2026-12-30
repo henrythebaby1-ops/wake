@@ -38,6 +38,7 @@
     <h2>World</h2>
     <label class="row"><span>Remove things that moved away</span><input type="checkbox" id="carve" checked></label>
     <label class="row"><span>See in from outside</span><input type="checkbox" id="cutaway" checked></label>
+    <label class="row" id="bestrow" hidden><span>Best quality<small id="bestnote">VGGT measures everything again when you stop. Takes minutes.</small></span><input type="checkbox" id="best"></label>
     <label class="row"><span>Point size</span><input type="range" id="size" min="0.6" max="2.2" step="0.05" value="1.1"></label>
     <div class="pair"><button id="keep">Save world</button><button id="unpack">Open world</button><button id="save">Export PLY</button><button id="reset">Start over</button></div>
     <input type="file" id="pack" accept=".wake" hidden>
@@ -75,6 +76,7 @@
     <button role="radio" data-mode="free" aria-checked="false">Free</button>
   </div>
   <button id="behind" aria-pressed="false">Look behind</button>
+  <button id="finish" aria-pressed="false" hidden>Realistic</button>
   <button id="gps" aria-pressed="false">GPS</button>
   <button id="sound" aria-pressed="false">Sound</button>
   <button id="replay" aria-pressed="false">Replay</button>

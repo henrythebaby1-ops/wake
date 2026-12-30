@@ -16,14 +16,14 @@ const cam = new T.PerspectiveCamera(58, 1, .02, 400), world = new T.Scene(), ove
 const rt = new T.WebGLRenderTarget(4, 4, { depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter })
 rt.depthTexture = new T.DepthTexture(4, 4, T.UnsignedIntType)
 
-const U = { open: { value: 1 }, cut: { value: 1e6 }, soft: { value: 1 }, eye: { value: V() }, ego: { value: V() }, tube: { value: 0 }, px: { value: 1 }, size: { value: 1.1 }, now: { value: 0 } }
+const U = { open: { value: 1 }, cut: { value: 1e6 }, soft: { value: 1 }, eye: { value: V() }, ego: { value: V() }, tube: { value: 0 }, px: { value: 1 }, size: { value: 1.1 }, now: { value: 0 }, done: { value: 0 } }
 // Each point is a small disc lying on its surface. Seen from behind it vanishes, so walls and ceilings never block the view inside.
 // It carries the piece of the keyframe's photo that was seen there, projected back along the camera's rays.
-const cloudVS = `precision highp float;in vec4 position,color;in vec3 normal;uniform mat4 modelViewMatrix,projectionMatrix,modelMatrix;uniform vec3 eye,ego;
+const cloudVS = `precision highp float;in vec4 position,color,normal;uniform float done;uniform mat4 modelViewMatrix,projectionMatrix,modelMatrix;uniform vec3 eye,ego;
 uniform float px,size,now,open,cut,soft,tube;uniform vec3 lo,ext;uniform float rad,grow,born,reach,ms,photo;uniform vec2 lens,tex;out vec3 c;out vec3 f;out vec2 r;out vec2 uv0;out vec4 du;out float mixed;out float lod;
 void main(){
   vec3 p=lo+position.xyz*ext;vec4 v=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*v;
-  vec3 n=normalize(mat3(modelViewMatrix)*normal),e=-normalize(v.xyz);float face=dot(n,e);
+  vec3 n=normalize(mat3(modelViewMatrix)*normal.xyz),e=-normalize(v.xyz);float face=dot(n,e);
   float t=clamp((now-born)*4.-length(p)/reach*.8,0.,1.);t=1.-(1.-t)*(1.-t);     // new surface sweeps outwards
   float s=t*mix(1.,smoothstep(-.03,.07,face),open);
   // and nothing above the phone, or between it and the viewer, is in the way
@@ -31,7 +31,7 @@ void main(){
   if(tube>0.&&k<.9)s*=smoothstep(tube*.5,tube,length(g-eye-l*clamp(k,0.,1.))/(.4+.6*max(k,0.)));
   r=v.xy/v.z;
   gl_PointSize=min(max(2.*position.w*rad*ms*size*grow*s*px/-v.z*sqrt(1.+dot(r,r)),1.3),px*.12);
-  if(position.w==0.||s<.04||v.z>-.02)gl_Position=vec4(2.,2.,2.,1.);
+  if(position.w==0.||done*normal.w>.004||s<.04||v.z>-.02)gl_Position=vec4(2.,2.,2.,1.);
   float w=n.z+dot(n.xy,r);if(w<0.){n=-n;w=-w;}f=vec3(n.xy,max(w,.12));        // tilt as seen along this ray
   vec3 a=mix(vec3(.18,.38,.9),color.rgb,t);c=a;
   float R=gl_PointSize*-v.z/(2.*px*sqrt(1.+dot(r,r)));uv0=p.xy/p.z*lens+.5;mat3 back=transpose(mat3(modelViewMatrix))/(ms*ms);
@@ -39,10 +39,18 @@ void main(){
   du=vec4((A.xy-p.xy*A.z/p.z)/p.z*lens,(B.xy-p.xy*B.z/p.z)/p.z*lens);
   lod=log2(max(max(length(du.xy*tex),length(du.zw*tex))*2./gl_PointSize,.01));mixed=photo*t;
   // a patch the camera only saw from the side, or from far away, turns into a smear up close: a small gap looks better
-  float graze=abs(dot(normalize(normal),normalize(p))),wide=gl_PointSize/px;
+  float graze=abs(dot(normalize(normal.xyz),normalize(p))),wide=gl_PointSize/px;
   if(wide>mix(.025,.16,smoothstep(.1,.45,graze))&&lod<-1.6)gl_Position=vec4(2.,2.,2.,1.);}`
 const cloudFS = `precision highp float;uniform sampler2D shot;uniform vec3 gain;in vec3 c;in vec3 f;in vec2 r;in vec2 uv0;in vec4 du;in float mixed;in float lod;out vec4 o;void main(){vec2 q=(gl_PointCoord*2.-1.)*sqrt(1.+dot(r,r));q.y=-q.y;float d=-dot(f.xy,q)/f.z;vec2 k=uv0+du.xy*q.x+du.zw*q.y;q+=r*d;if(dot(q,q)+d*d>1.)discard;
   o=vec4(mixed>0.?mix(c,textureLod(shot,clamp(k,.002,.998),lod-.35).rgb*gain,mixed):c,1.);}`
+
+// The finished world: one continuous surface, in patches that each carry one photo
+const skinVS = `precision highp float;in vec4 position,color;uniform mat4 modelViewMatrix,projectionMatrix,modelMatrix;uniform vec3 lo,ext;out vec3 p;out vec3 g;out vec4 d;
+void main(){p=lo+position.xyz*ext;d=color;g=(modelMatrix*vec4(p,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`
+const skinFS = `precision highp float;uniform sampler2D shot;uniform vec3 gain,eye,ego;uniform vec2 lens;uniform float cut,soft,tube,photo,done;in vec3 p;in vec3 g;in vec4 d;out vec4 o;
+void main(){if(d.a<-.012)discard;vec3 l=ego-eye;float k=dot(g-eye,l)/dot(l,l),s=done*(1.-smoothstep(cut,cut+soft,g.y));if(tube>0.&&k<.9)s*=smoothstep(tube*.5,tube,length(g-eye-l*clamp(k,0.,1.))/(.4+.6*max(k,0.)));
+  if(s<1.){vec2 q=floor(gl_FragCoord.xy);if(s<=fract(52.9829189*fract(dot(q,vec2(.06711056,.00583715))))+.001)discard;}
+  o=vec4(clamp(texture(shot,p.xy/p.z*lens+.5).rgb*gain+d.rgb*127./255.,0.,1.),1.);}`
 
 // Shading from depth alone: darkens creases, closes hairline gaps, fades into the sky
 const post = new T.ShaderMaterial({
@@ -92,7 +100,7 @@ let unit = 1, path = [], floors = [], floor = -1.4, chunks = new Map(), poses = 
 const egoP = V(), egoQ = new T.Quaternion(), fwd = V()
 const flip = new T.Matrix4().makeScale(1, -1, -1)     // camera axes: y down, z forward -> three's y up, z back
 function clear() {
-  way.clear(); deck.clear(); newest = null
+  way.clear(); deck.clear(); newest = null; strip(); veils = null; $('finish').hidden = true
   chunks.forEach(drop)
   chunks.clear(); path = []; floors = []; poses = []; pose = null; hasEgo = false; ego.visible = foot.visible = false; total = 0; floor = -1.4; drawTrail()
 }
@@ -106,7 +114,7 @@ function addChunk(h, buf, at) {
   const mesh = new T.Points(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: cloudVS, fragmentShader: cloudFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, rad: { value: h.rad }, grow: { value: 1 }, born: { value: calm ? -99 : U.now.value }, reach: { value: Math.max(ext.z, .01) }, ms: { value: 1 }, photo: { value: 0 }, lens: { value: new T.Vector2(...h.lens || [1, 1]) }, tex: { value: new T.Vector2(1, 1) }, shot: { value: blank }, gain: { value: V(...h.gain || [1, 1, 1]) } } }))
   mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(h.m); mesh.frustumCulled = false
   const c = { h, mesh, at: old ? old.at : deck.tick(), n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); chunks.set(h.id, c); world.add(mesh); total += h.n
-  if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
+  $('finish').hidden = chunks.size < 6; if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
   // floor height near the camera, for the trail
   if (h.n > 500) {
     const p = V(), o = V().setFromMatrixPosition(mesh.matrix), ys = []
@@ -118,10 +126,10 @@ function addChunk(h, buf, at) {
 const blank = new T.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); blank.needsUpdate = true
 async function develop(c, blob) {
   let b = await createImageBitmap(blob).catch(() => null); if (!b) return
-  const most = c.n < 4000 || chunks.size > 220 ? 400 : chunks.size > 90 ? 640 : 960, k = most / Math.max(b.width, b.height)
+  const skin = skins.has(c.h.id), most = c.res = (c.n < 4000 && !skin) || chunks.size > 320 ? 400 : chunks.size > 130 ? 640 : 960, k = most / Math.max(b.width, b.height)
   if (k < 1) { const s = await createImageBitmap(b, { resizeWidth: Math.round(b.width * k), resizeHeight: Math.round(b.height * k), resizeQuality: 'medium' }); b.close(); b = s }
-  if (!world.children.includes(c.mesh)) return b.close()
-  const t = new T.Texture(b); t.flipY = false; t.generateMipmaps = true; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.needsUpdate = true; t.onUpdate = () => { t.onUpdate = null; b.close() }
+  if (!world.children.includes(c.mesh)) return b.close(); c.photo?.dispose()
+  const t = new T.Texture(b); t.flipY = false; t.generateMipmaps = true; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.anisotropy = 8; t.needsUpdate = true; t.onUpdate = () => { t.onUpdate = null; b.close() }
   const u = c.mesh.material.uniforms; u.tex.value.set(b.width, b.height); u.shot.value = c.photo = t; c.fade = U.now.value; gl.initTexture(t)
 }
 function drop(c) { world.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose(); c.photo?.dispose() }
@@ -131,10 +139,33 @@ function hide(id, idx) {
   let lo = 1e9, hi = 0; for (const i of idx) if (i < c.n) { a.array[i * 4 + 3] = 0; lo = Math.min(lo, i); hi = Math.max(hi, i) }
   if (hi >= lo) { a.addUpdateRange(lo * 4, (hi - lo + 1) * 4); a.needsUpdate = true }
 }
+// ---- the finished surface
+const skins = new Map(); let looks = true, parts = null
+const dress = () => { finished = skins.size > 0 && looks; $('finish').setAttribute('aria-pressed', finished) }
+let finished = false
+function strip() { skins.forEach(m => { m.parent?.remove(m); m.geometry.dispose(); m.material.dispose() }); skins.clear(); parts = null; chunks.forEach(c => { const a = c.mesh.geometry.attributes.normal; if (c.veiled) { for (let i = 3; i < a.array.length; i += 4) a.array[i] = 0; a.needsUpdate = true; c.veiled = null } }); dress() }
+function addSkin(h, buf, at) {
+  const c = chunks.get(h.id); if (!c) return
+  const g = new T.BufferGeometry(), nv = h.nv, nt = h.nt; let k = at
+  g.setAttribute('position', new T.BufferAttribute(new Uint16Array(buf.slice(k, k += nv * 8)), 4, true)); g.setAttribute('color', new T.BufferAttribute(new Int8Array(buf.slice(k, k += nv * 4)), 4, true))
+  g.setIndex(new T.BufferAttribute(h.wide ? new Uint32Array(buf.slice(k, k + nt * 12)) : new Uint16Array(buf.slice(k, k + nt * 6)), 1))
+  const lo = V(...h.lo), ext = V(...h.size); g.boundingSphere = new T.Sphere(lo.clone().addScaledVector(ext, .5), ext.length() / 2)
+  const u = c.mesh.material.uniforms, m = new T.Mesh(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: skinVS, fragmentShader: skinFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, lens: u.lens, gain: u.gain, shot: u.shot, photo: u.photo } }))
+  m.matrixAutoUpdate = false; m.matrix = c.mesh.matrix; m.matrixWorldNeedsUpdate = true; m.frustumCulled = false; m.userData = { raw: packed(h, buf.slice(at)), id: h.id, ball: new T.Sphere() }; parts.push(m)
+}
+function finishEnd(d) {        // everything is here: swap in one go
+  const fresh = parts || []; strip(); for (const m of fresh) { skins.set(m.userData.id, m); m.visible = false; world.add(m) } dress(); $('finish').hidden = !skins.size
+  skins.forEach((m, id) => { const c = chunks.get(id); if (c?.shot && c.res === 400 && chunks.size <= 320) develop(c, c.shot) })
+}
+function veil(id, bits) { (veils ||= new Map()).set(id, bits) }
+let veils = null
+function drape() { veils?.forEach((bits, id) => { const c = chunks.get(id); if (!c) return; const a = c.mesh.geometry.attributes.normal; for (let i = 0; i < c.n; i++) a.array[i * 4 + 3] = bits[i >> 3] >> (i & 7) & 1 ? 127 : 0; a.needsUpdate = true; c.veiled = bits }); veils = null }
+$('best').onchange = e => { looks = true; send({ do: 'best', on: e.target.checked }) }
+$('finish').onclick = () => { if (!skins.size) { looks = true; if (!S.finishing) { S.finishing = .01; send({ do: 'finish' }); toast('Making it realistic. This takes a little while.') } return } looks = !looks; dress() }
 const moving = []
 function correct(d) {
-  for (const [id, m] of d.poses) { const c = chunks.get(id); if (c) moving.push({ c, a: c.mesh.matrix.clone(), b: c.to = new T.Matrix4().fromArray(m), t: U.now.value }) }
-  path = d.path.map(p => V(...p)); drawTrail(); toast('Recognised this place. The map has been straightened.')
+  for (const [id, m] of d.poses) { const c = chunks.get(id), was = moving.findIndex(m => m.c === c); if (c && was >= 0) moving.splice(was, 1); if (c) moving.push({ c, a: c.mesh.matrix.clone(), b: c.to = new T.Matrix4().fromArray(m), t: U.now.value }) }
+  path = d.path.map(p => V(...p)); drawTrail(); if (d.loop) toast('Recognised this place. The map has been straightened.')
 }
 function drawTrail() {
   const n = steps = deck.re.on ? Math.min(path.length, deck.steps(deck.re.T)) : path.length, g = new T.BufferGeometry()
@@ -272,6 +303,7 @@ function detail() {
     // photos keep the detail, so fewer and larger discs do
     c.f = clamp(px * px * (c.photo ? .02 : .8), .06, 1); c.d = d; sum += c.n * c.f; list.push(c)
   })
+  skins.forEach((m, id) => { const c = chunks.get(id), b = m.userData.ball; m.matrixWorldNeedsUpdate = true; b.copy(m.geometry.boundingSphere).applyMatrix4(m.matrix); m.visible = U.done.value > 0 && !!c && (!deck.re.on || c.at <= deck.re.T) && fr.intersectsSphere(b); m.renderOrder = b.center.distanceTo(cam.position) - b.radius - 1e4 })
   const budget = 6.5e5 * Math.max(gov.q, .4), k = Math.min(1, budget / Math.max(sum, 1)); gov.drawn = 0
   list.sort((a, b) => a.d - b.d)                             // nearest first: hidden surface is skipped early
   for (const c of list) { c.mesh.renderOrder = i++; const f = c.f * k, n = Math.ceil(c.n * f); c.mesh.geometry.setDrawRange(0, n); c.mesh.material.uniforms.grow.value = Math.min(4.5, 1 / Math.sqrt(f)); gov.drawn += n; if (c.fade) { const u = c.mesh.material.uniforms.photo; u.value = Math.min(1, (U.now.value - c.fade) * 3); if (u.value === 1) c.fade = 0 } }
@@ -284,7 +316,7 @@ let last = performance.now()
 function frame(now) {
   requestAnimationFrame(frame); const ms = now - last, dt = Math.min(ms / 1000, .1); last = now; U.now.value = now / 1000; govern(ms); fit()
   for (let i = moving.length; i--;) { const m = moving[i], k = clamp((U.now.value - m.t) / .8, 0, 1), e = k * k * (3 - 2 * k); for (let j = 0; j < 16; j++) m.c.mesh.matrix.elements[j] = m.a.elements[j] + (m.b.elements[j] - m.a.elements[j]) * e; place(m.c); if (k === 1) moving.splice(i, 1) }
-  deck.frame(); reveal(); glide(now, dt); drive(dt); rp.copy(egoP).sub(cam.position); { const far = rp.length() / unit; deck.aim(far < .3 ? 0 : clamp(rp.normalize().dot(fwd.set(1, 0, 0).applyQuaternion(cam.quaternion)) * .8, -.8, .8), far) } way.frame(now, dt, calm)
+  U.done.value = calm ? +finished : clamp(U.done.value + (finished ? dt : -dt) * 1.6, 0, 1); deck.frame(); reveal(); glide(now, dt); drive(dt); rp.copy(egoP).sub(cam.position); { const far = rp.length() / unit; deck.aim(far < .3 ? 0 : clamp(rp.normalize().dot(fwd.set(1, 0, 0).applyQuaternion(cam.quaternion)) * .8, -.8, .8), far) } way.frame(now, dt, calm)
   cam.near = .02 * unit; cam.far = 120 * unit; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); detail()
   const pu = post.uniforms; pu.nf.value.set(cam.near, cam.far); pu.far.value = 90 * unit; pu.tilt.value.set(cam.fov / 57.3, Math.asin(clamp(fwd.set(0, 0, -1).applyQuaternion(cam.quaternion).y, -1, 1)))
   U.eye.value.copy(cam.position); U.ego.value.copy(rig.mode === 'free' ? rig.target : egoP); U.soft.value = .12 * unit
@@ -304,7 +336,7 @@ function toast(m) { $('toast').textContent = m; clearTimeout(hint); hint = setTi
 function status() {
   if (replay && mode !== 'computer') return
   const el = $('status'), [c, m] = S.fail ? ['bad', S.fail] : S.get ? ['busy', S.get] : S.loading ? ['busy', 'Loading the model'] : S.off ? ['bad', 'Wake has stopped on this Mac. Start it again.'] : !S.model ? ['busy', 'Starting up'] :
-    S.state === 'lost' ? ['bad', 'Lost the way. Point the phone at something already mapped.'] : S.state === 'paused' ? ['', chunks.size ? 'Phone paused. The world is still here.' : 'Phone paused'] : S.state === 'tracking' ? ['on', 'Mapping live'] : ['', 'Waiting for your phone']
+    S.finishing != null ? ['busy', `${{ get: 'Getting the VGGT model', best: 'Measuring everything again' }[S.what] || 'Making it realistic'}: ${Math.round(S.finishing * 100)}%`] : S.state === 'lost' ? ['bad', 'Lost the way. Point the phone at something already mapped.'] : S.state === 'paused' ? ['', chunks.size ? 'Phone paused. The world is still here.' : 'Phone paused'] : S.state === 'tracking' ? ['on', 'Mapping live'] : ['', 'Waiting for your phone']
   if (el.className !== c) el.className = c; const s = el.lastElementChild; if (s.textContent !== m) s.textContent = m
 }
 const num = n => n >= 1e6 ? (n / 1e6).toFixed(2) + ' M' : n >= 1e4 ? Math.round(n / 1e3) + ' k' : String(n)
@@ -341,6 +373,7 @@ $('keep').onclick = () => {
   if (!chunks.size) return toast('There is nothing to save yet.'); const out = []
   chunks.forEach(c => { const a = c.mesh.geometry.attributes; out.push(...packed({ ...c.h, m: [...c.mesh.matrix.elements], photo: c.shot?.size || 0 }, a.position.array, a.color.array, a.normal.array, ...(c.shot ? [c.shot] : []))) })
   out.push(...packed({ type: 'path', all: path.map(p => [p.x, p.y, p.z]), floors: path.map((_, i) => floors[i] ?? floor) })); if (pose) out.push(...packed(pose))
+  if (skins.size) { chunks.forEach((c, id) => c.veiled && out.push(...packed({ type: 'veil', id, n: c.veiled.length }, c.veiled))); skins.forEach(m => out.push(...m.userData.raw)); out.push(...packed({ type: 'finished' })) }
   const [head, ...rest] = deck.save([...chunks.values()].map(c => [c.h.id, Math.round(c.at)])); if (head.poses.length) out.push(...packed(head, ...rest))
   save(new Blob(['WAKE0001', ...out]), `world-${new Date().toISOString().slice(0, 10)}.wake`)
 }
@@ -397,17 +430,21 @@ function handle(d, buf, at) {
     case 'chunk': if (opened) { opened = false; clear(); toast('A new world has started. The one you opened is still in its file.') } addChunk(d, buf, at); break
     case 'hide': hide(d.id, new Uint32Array(buf, at, d.n)); break
     case 'video': video(buf, at); break
+    case 'finishing': S.finishing = d.f; S.what = d.what; status(); if (d.f == null && !d.ok) toast('That did not work. The world is unchanged.'); break
+    case 'skin': (parts ||= []); addSkin(d, buf, at); break
+    case 'veil': veil(d.id, new Uint8Array(buf.slice(at, at + d.n))); break
+    case 'finished': finishEnd(d); drape(); S.finishing = null; status(); break
     case 'sound': deck.sound(new Uint8Array(buf, at)); break
     case 'tape': deck.load(d, buf, at); for (const [id, t] of d.at) { const c = chunks.get(id); if (c) c.at = t } break
     case 'pose': onPose(d); break
     case 'path': if (d.all) { path = d.all.map(p => V(...p)); floors = d.floors || []; if (d.floors?.length) floor = d.floors.at(-1); while (deck.tape.path.length < path.length) deck.step() } else { path.push(V(...d.add)); floors.push(floor); deck.step() } drawTrail(); break
     case 'poses': correct(d); break
-    case 'reset': clear(); break
+    case 'reset': clear(); S.finishing = null; status(); break
     case 'loading': S.loading = true; status(); break
     case 'loaded': S.loading = false; S.get = null; got = false; mark(d.model); status(); break
     case 'error': S.loading = false; S.get = null; got = false; toast(d.message); break
     case 'hello': models(d.models, d.want); $('carve').checked = d.carve; $('qr').src = 'qr.svg'; clear(); S = {}; break
-    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, ...d }; status(); if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
+    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, finishing: S.finishing, what: S.what, ...d }; status(); if (d.best) { $('bestrow').hidden = false; $('best').checked = d.best.on; if (!d.best.ready) $('bestnote').textContent = 'VGGT measures everything again when you stop. Takes minutes. First use downloads 3.8 GB.' } if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
   }
 }
 let ws, engine; const send = d => engine ? engine.send(d) : ws?.readyState === 1 && ws.send(JSON.stringify(d))
@@ -442,7 +479,7 @@ async function play(url) {
   }
   note('End of the walk. Look around.')
 }
-window.wake = { deck, unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
+window.wake = { deck, skins, unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
 // install as an app
 let offer = null
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; $('install').hidden = false })

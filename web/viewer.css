@@ -75,7 +75,7 @@ ol{padding-left:20px;color:var(--soft);display:grid;gap:7px;margin-bottom:18px}o
 .qr{background:#fff;border-radius:16px;padding:14px;line-height:0;border:1px solid var(--line)}
 #toast{position:fixed;left:50%;top:84px;z-index:3;transform:translateX(-50%);background:var(--ink);color:light-dark(#fff,#17191c);padding:10px 16px;border-radius:12px;max-width:min(520px,calc(100% - 32px))}
 #toast:empty{padding:0;background:none}
-#sound,#replay{border-radius:14px;min-height:50px;white-space:nowrap}#sound[aria-pressed=true],#replay[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+#finish,#sound,#replay{border-radius:14px;min-height:50px;white-space:nowrap}#finish[aria-pressed=true],#sound[aria-pressed=true],#replay[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
 #sound{position:relative}#sound::after{content:"";position:absolute;left:16px;right:16px;bottom:8px;height:3px;border-radius:2px;background:currentColor;transform:scaleX(var(--level,0));transform-origin:left;transition:transform .12s linear}
 #transport{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);width:min(700px,calc(100% - 24px));display:flex;align-items:center;gap:12px;background:var(--glass);border:1px solid var(--line);border-radius:18px;padding:8px;backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5)}
 #transport button{background:var(--press);backdrop-filter:none;-webkit-backdrop-filter:none;flex:none}#playpause{width:48px;padding:0;display:grid;place-items:center;background:var(--ink)!important;color:light-dark(#fff,#17191c)}
@@ -95,3 +95,4 @@ ol{padding-left:20px;color:var(--soft);display:grid;gap:7px;margin-bottom:18px}o
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){:root{--glass:light-dark(#fff,#23262a);--line:light-dark(#00000080,#ffffff80);--soft:var(--ink)}}
 @media(forced-colors:active){[aria-checked=true],[aria-pressed=true]{outline:3px solid Highlight}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
+.row small{display:block;color:var(--soft);font-size:12.5px;line-height:1.35;margin-top:2px;max-width:30ch}

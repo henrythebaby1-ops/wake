@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Wake: share your screen</title>
+<meta name="description" content="See your computer's screen on your phone. Press a button, type a code.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17191b">
+<link rel="icon" href="web/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="web/icons/apple.png">
+<link rel="manifest" href="web/app.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:#17191b;color:#f1f2f3;font:18px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+main{min-height:100%;width:min(560px,100% - 40px);margin:auto;padding:28px 0 40px;display:flex;flex-direction:column;justify-content:center;gap:18px}
+h1{font-size:clamp(34px,8vw,48px);line-height:1.03;letter-spacing:-.04em;font-weight:640;margin:0;text-wrap:balance}p{margin:0;color:#adb3ba}a{color:inherit}
+button,.link{font:inherit;font-weight:600;min-height:56px;border-radius:16px;border:1px solid #ffffff30;background:#ffffff12;color:inherit;padding:0 22px;cursor:pointer}.main{background:#2f62e6;border-color:#2f62e6;color:#fff}:focus-visible{outline:3px solid #6f97ff;outline-offset:3px}
+.big{font:600 clamp(38px,11vw,60px)/1 ui-monospace,Menlo,monospace;letter-spacing:.04em;color:#fff;white-space:nowrap;user-select:all;-webkit-user-select:all}
+.card{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:center;background:#202327;border-radius:24px;padding:26px}.card img{width:128px;height:128px;background:#fff;border-radius:12px;padding:9px}
+label{font-weight:500}#code{font:600 30px/1 ui-monospace,Menlo,monospace;letter-spacing:.1em;text-transform:uppercase;width:100%;height:68px;border-radius:16px;border:1px solid #ffffff59;background:#202327;color:inherit;padding:0 20px;margin-top:8px}#code::placeholder{color:#8b9197}
+#say{font-weight:600;color:#f1f2f3;min-height:1.5em}#say.bad{color:#ff9d8a}
+#screen{position:fixed;inset:0;width:100%;height:100%;background:#000;object-fit:contain}#bar{position:fixed;left:0;right:0;bottom:max(14px,env(safe-area-inset-bottom));display:flex;justify-content:center;gap:8px;transition:opacity .3s}#bar button{background:#202327e6;min-height:48px}#bar.away{opacity:0;pointer-events:none}
+@media(max-width:480px){.card{grid-template-columns:1fr}.card img{display:none}}
+</style>
+<main id="pick">
+  <a href="./" aria-label="Wake home" style="line-height:0;width:max-content"><img src="web/logo.svg" alt="" width="52" height="52"></a>
+  <h1>See your computer’s screen on your phone</h1>
+  <p>On the computer, share the screen to get a code. On the phone, type it.</p>
+  <button class="main" id="host">Share this screen</button><button id="watch">I have a code</button>
+</main>
+<main id="hosting" hidden>
+  <h1 id="hostTitle" tabindex="-1">Your code</h1>
+  <div class="card"><div><div class="big" id="mine" role="status">····&nbsp;····</div><p id="where" style="margin-top:14px"></p></div><img id="qr" alt="QR code that opens the shared screen on your phone" hidden></div>
+  <p id="say" role="status">Getting a code</p>
+  <button class="main" id="choose">Choose what to share</button><button id="stop">Stop and close the code</button>
+  <p style="font-size:15px">Anyone with this code can watch until you stop, so give it only to people you trust. The picture goes directly between the devices. A new code is made every time.</p>
+</main>
+<main id="joining" hidden>
+  <h1>Type the code</h1>
+  <form id="form"><label for="code">Code from the computer</label><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="11" placeholder="ABCD 2345"><button class="main" style="width:100%;margin-top:14px">Watch</button></form>
+  <p id="note" role="status"></p>
+</main>
+<video id="screen" playsinline muted autoplay hidden aria-label="Shared screen"></video>
+<div id="bar" hidden><button id="full">Full screen</button><button id="leave">Leave</button></div>
+<script src="web/full.js"></script><script src="web/vendor/peerjs.min.js"></script><script src="web/vendor/qrcode.js"></script>
+<script>
+const $ = i => document.getElementById(i), LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }, tidy = s => s.toUpperCase().replace(/[^A-Z2-9]/g, '')
+const page = id => { for (const m of document.querySelectorAll('main')) m.hidden = m.id !== id }
+let peer = null, stream = null, lamp = null; const viewers = new Map(), awake = async () => { try { lamp = await navigator.wakeLock.request('screen') } catch {} }
+if (!window.Peer) document.querySelector('#pick p').textContent = 'The page didn’t load fully. Check your internet and reload.'
+
+// ---- the computer
+const tell = (m, bad) => { $('say').textContent = m; $('say').className = bad ? 'bad' : '' }
+function count() { const n = viewers.size; $('choose').textContent = stream ? 'Share something else' : 'Choose what to share'; tell(!stream ? (n ? 'A phone is connected. Choose what to share.' : 'Waiting. You can choose what to share now or later.') : n ? `${n} ${n === 1 ? 'device is' : 'devices are'} watching` : 'Sharing. Waiting for a phone.') }
+function send(v) { v.call?.close(); v.call = peer.call(v.conn.peer, stream) }
+$('host').onclick = () => { page('hosting'); $('hostTitle').focus(); open(); if (navigator.mediaDevices?.getDisplayMedia) choose(); else { $('choose').hidden = true; tell('This device can’t share its screen. Phones can only watch. Open this page on a computer to share.', true) } }
+function open() {
+  const code = [...crypto.getRandomValues(new Uint32Array(8))].map(v => LETTERS[v % LETTERS.length]).join(''), p = peer = new Peer('wake-screen-' + code, { config: ICE })
+  p.on('open', () => { const link = location.href.split(/[?#]/)[0] + '#' + code; $('mine').textContent = code.slice(0, 4) + ' ' + code.slice(4); $('where').textContent = 'On your phone, open ' + link.replace(/^https?:\/\//, '').replace(/#.*/, '') + ' or scan the picture.'
+    const q = qrcode(0, 'M'); q.addData(link); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`; $('qr').src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><path d="${d}"/></svg>`); $('qr').hidden = false; count() })
+  p.on('connection', c => c.on('open', () => { if (viewers.size >= 4) { c.send('full'); return setTimeout(() => c.close(), 500) } const v = { conn: c, seen: Date.now() }; viewers.set(c.connectionId, v); const gone = () => { v.call?.close(); viewers.delete(c.connectionId); if (peer) count() }; v.gone = gone; c.on('data', () => v.seen = Date.now()); c.on('close', gone); c.on('error', gone); c.on('iceStateChanged', s => ['failed', 'closed'].includes(s) && gone()); if (stream) send(v); else c.send('wait'); count() }))
+  p.on('disconnected', () => setTimeout(() => peer === p && !p.destroyed && p.reconnect(), 1500))
+  p.on('error', e => { if (e.type === 'unavailable-id') { p.destroy(); open() } else if (e.type !== 'peer-unavailable') tell('The pairing service can’t be reached. Check your internet.', true) })
+}
+// both sides say hello every two seconds, so a phone that was locked or changed network is noticed and can come back
+setInterval(() => { for (const v of [...viewers.values()]) if (Date.now() - v.seen > 9000) { v.gone(); v.conn.close() } else if (v.conn.open) v.conn.send('hi') }, 2000)
+async function choose() {
+  let s; try { s = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: { ideal: 30 } }, audio: false, monitorTypeSurfaces: 'include' }) } catch (e) { if (!stream) count(); if (e.name !== 'NotAllowedError' || /system/i.test(e.message)) tell('Your computer blocked it. On a Mac, allow your browser in System Settings, Privacy & Security, Screen Recording.', true); return }
+  if (!peer) return s.getTracks().forEach(t => t.stop()); stream?.getTracks().forEach(t => t.stop()); stream = s; const t = s.getVideoTracks()[0]; t.contentHint = 'detail'; t.onended = () => { if (stream !== s) return; stream = null; for (const v of viewers.values()) { v.call?.close(); v.call = null; v.conn.send('wait') } count() }
+  for (const v of viewers.values()) send(v); count(); awake()
+}
+$('choose').onclick = choose
+$('stop').onclick = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; for (const v of viewers.values()) v.conn.close(); viewers.clear(); peer?.destroy(); peer = null; lamp?.release?.(); $('mine').textContent = '···· ····'; $('qr').hidden = true; page('pick'); $('host').focus() }
+
+// ---- the phone
+let link = null, last = '', heard = 0, tries = 0, timer = 0, call = null
+$('watch').onclick = () => { page('joining'); $('code').focus() }
+$('form').onsubmit = e => { e.preventDefault(); const c = tidy($('code').value); if (c.length !== 8) return $('note').textContent = 'The code has 8 letters and numbers.'; tries = 0; $('code').blur(); join(c) }
+setInterval(() => { if (!link?.open) return; link.send('hi'); if (Date.now() - heard > 8000) { $('note').textContent = 'Reconnecting'; join(last) } }, 2000)
+function join(code) {
+  last = code;   clearTimeout(timer); quit(); $('note').textContent = 'Connecting'; const p = peer = new Peer({ config: ICE }), again = m => { if (peer !== p) return; if (++tries > 5) { quit(); show(false); $('note').textContent = m } else { clearTimeout(timer); timer = setTimeout(() => join(code), 1500) } }
+  p.on('open', () => { link = p.connect('wake-screen-' + code, { reliable: true }); timer = setTimeout(() => again('Can’t reach the computer. Put both on the same Wi‑Fi and try again.'), 10000); link.on('open', () => { clearTimeout(timer); tries = 0; heard = Date.now(); if ($('screen').hidden) $('note').textContent = 'Connected. Waiting for the screen.' }); link.on('data', d => { heard = Date.now(); if (d === 'full') { quit(); $('note').textContent = 'Four devices are already watching.' } else if (d === 'wait') { show(false); $('note').textContent = 'Connected. On the computer, choose what to share.' } }); link.on('close', () => { if (peer === p) { show(false); quit(); $('note').textContent = 'The computer stopped sharing.' } }) })
+  p.on('call', c => { if (c.peer !== link?.peer) return c.close(); call = c; c.answer(); c.on('stream', s => { if (call !== c) return; $('screen').srcObject = s; $('screen').play().catch(() => {}); show(true); awake() }) })
+  p.on('error', e => e.type === 'peer-unavailable' ? (quit(), show(false), $('note').textContent = 'No screen is shared with that code. Check it and try again.') : again('The pairing service can’t be reached. Check your internet.'))
+}
+function quit() { clearTimeout(timer); const p = peer; peer = null; link = call = null; p?.destroy() }
+let idle; const wake = () => { $('bar').classList.remove('away'); clearTimeout(idle); idle = setTimeout(() => $('bar').classList.add('away'), 3500) }
+function show(on) { $('screen').hidden = $('bar').hidden = !on; $('joining').hidden = on; if (on) wake(); else { $('screen').srcObject = null; lamp?.release?.() } }
+$('screen').onclick = wake; $('bar').addEventListener('focusin', wake); $('leave').onclick = () => { quit(); show(false); page('joining'); $('note').textContent = '' }
+$('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('screen').requestFullscreen ? $('screen').requestFullscreen() : $('screen').webkitEnterFullscreen?.()
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && last && peer && Date.now() - heard > 5000) join(last); if (document.visibilityState === 'visible' && (stream || !$('screen').hidden)) awake() })
+const h = tidy(location.hash.slice(1)); if (h.length === 8) { page('joining'); $('code').value = h.slice(0, 4) + ' ' + h.slice(4); join(h) }
+</script>
+</html>
