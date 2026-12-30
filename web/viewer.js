@@ -1,0 +1,327 @@
+import * as T from 'three'
+T.ColorManagement.enabled = false
+const $ = id => document.getElementById(id), replay = document.documentElement.dataset.replay
+const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z), clamp = T.MathUtils.clamp
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches
+
+// ---------------------------------------------------------------- renderer
+const canvas = $('view')
+const gl = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+gl.outputColorSpace = T.LinearSRGBColorSpace; gl.autoClear = false; gl.info.autoReset = false
+const cam = new T.PerspectiveCamera(58, 1, .02, 400), world = new T.Scene(), over = new T.Scene()
+const rt = new T.WebGLRenderTarget(4, 4, { depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter })
+rt.depthTexture = new T.DepthTexture(4, 4, T.UnsignedIntType)
+
+const U = { open: { value: 1 }, cut: { value: 1e6 }, soft: { value: 1 }, eye: { value: V() }, ego: { value: V() }, tube: { value: 0 }, px: { value: 1 }, size: { value: 1.1 }, now: { value: 0 } }
+// Each point is a small disc lying on its surface. Seen from behind it vanishes, so walls and ceilings never block the view inside.
+const cloudVS = `precision highp float;attribute vec4 position,color;attribute vec3 normal;uniform mat4 modelViewMatrix,projectionMatrix,modelMatrix;uniform vec3 eye,ego;
+uniform float px,size,now,open,cut,soft,tube;uniform vec3 lo,ext;uniform float rad,grow,born,reach,ms;varying vec3 c;varying vec3 f;varying vec2 r;
+void main(){
+  vec3 p=lo+position.xyz*ext;vec4 v=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*v;
+  vec3 n=normalize(mat3(modelViewMatrix)*normal),e=-normalize(v.xyz);float face=dot(n,e);
+  float t=clamp((now-born)*4.-length(p)/reach*.8,0.,1.);t=1.-(1.-t)*(1.-t);     // new surface sweeps outwards
+  float s=t*mix(1.,smoothstep(-.03,.07,face),open);
+  // and nothing above the phone, or between it and the viewer, is in the way
+  vec3 g=(modelMatrix*vec4(p,1.)).xyz,l=ego-eye;float k=dot(g-eye,l)/dot(l,l);s*=1.-smoothstep(cut,cut+soft,g.y);
+  if(tube>0.&&k<.9)s*=smoothstep(tube*.5,tube,length(g-eye-l*clamp(k,0.,1.))/(.4+.6*max(k,0.)));
+  r=v.xy/v.z;
+  gl_PointSize=min(max(2.*position.w*rad*ms*size*grow*s*px/-v.z*sqrt(1.+dot(r,r)),1.3),px*.07);
+  if(position.w==0.||s<.04||v.z>-.02)gl_Position=vec4(2.,2.,2.,1.);
+  float w=n.z+dot(n.xy,r);if(w<0.){n=-n;w=-w;}f=vec3(n.xy,max(w,.12));        // tilt as seen along this ray
+  vec3 a=mix(vec3(.18,.38,.9),color.rgb,t);c=a*(.9+.13*abs(face));}`
+const cloudFS = `precision mediump float;varying vec3 c;varying vec3 f;varying vec2 r;void main(){vec2 q=(gl_PointCoord*2.-1.)*sqrt(1.+dot(r,r));q.y=-q.y;float d=-dot(f.xy,q)/f.z;q+=r*d;if(dot(q,q)+d*d>1.)discard;gl_FragColor=vec4(c,1.);}`
+
+// Shading from depth alone: darkens creases, closes hairline gaps, fades into the sky
+const post = new T.ShaderMaterial({
+  depthTest: false, depthWrite: false,
+  uniforms: { tc: { value: rt.texture }, td: { value: rt.depthTexture }, res: { value: new T.Vector2() }, nf: { value: new T.Vector2() }, r: { value: 1 }, far: { value: 60 }, sky: { value: new T.Color() }, low: { value: new T.Color() }, tilt: { value: new T.Vector2() } },
+  vertexShader: `varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+  fragmentShader: `varying vec2 u;uniform sampler2D tc,td;uniform vec2 res,nf,tilt;uniform float r,far;uniform vec3 sky,low;
+  float z(vec2 q){float d=texture2D(td,q).x;return nf.x*nf.y/(nf.y-d*(nf.y-nf.x));}
+  void main(){
+    vec3 bg=mix(low,sky,smoothstep(-.35,.25,(u.y-.5)*tilt.x+tilt.y));
+    float d=z(u),s=0.,n=0.;vec3 a=vec3(0.);float dn=0.;bool e=d>nf.y*.98;float l=log2(d);
+    for(int i=0;i<8;i++){float k=float(i)*.7854;vec2 q=u+vec2(cos(k),sin(k))*r*(i%2==0?1.:1.7)/res;float m=z(q);
+      if(m<nf.y*.98){n+=1.;a+=texture2D(tc,q).rgb;dn+=m;s+=max(0.,l-log2(m)-.012);}}
+    if(e&&n<5.){gl_FragColor=vec4(bg,1.);return;}
+    vec3 c=e?a/n:texture2D(tc,u).rgb;if(e){d=dn/n;s=0.;}
+    c*=exp(-min(s,1.6)*.42);
+    gl_FragColor=vec4(mix(c,bg,smoothstep(far*.55,far,d)),1.);}` })
+const quad = new T.Mesh(new T.PlaneGeometry(2, 2), post); quad.frustumCulled = false
+const postScene = new T.Scene().add(quad), postCam = new T.Camera()
+const dark = matchMedia('(prefers-color-scheme:dark)')
+const paint = () => { post.uniforms.sky.value.set(dark.matches ? '#1b1e21' : '#eceeef'); post.uniforms.low.value.set(dark.matches ? '#0f1112' : '#cfd3d5') }
+dark.addEventListener('change', paint); paint()
+
+// ---------------------------------------------------------------- the phone and its trail
+const blue = new T.Color('#2f62e6')
+const trailMat = new T.ShaderMaterial({
+  transparent: true, depthTest: false, side: T.DoubleSide, uniforms: { col: { value: blue } }, vertexShader: `attribute vec2 e;varying vec2 k;void main(){k=e;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader: `uniform vec3 col;varying vec2 k;void main(){float w=1.-smoothstep(.72,1.,abs(k.x));gl_FragColor=vec4(col,w*mix(.14,.8,k.y));}` })
+const trail = new T.Mesh(new T.BufferGeometry(), trailMat); trail.frustumCulled = false; over.add(trail)
+const ego = new T.Group(); ego.visible = false; over.add(ego)
+const lens = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ transparent: true, depthTest: false, side: T.DoubleSide }))
+const videoTex = new T.CanvasTexture($('video')); videoTex.generateMipmaps = false; videoTex.minFilter = T.LinearFilter; lens.material.map = videoTex
+const edges = new T.LineSegments(new T.BufferGeometry(), new T.LineBasicMaterial({ color: blue, depthTest: false }))
+const dot = new T.Mesh(new T.SphereGeometry(1, 24, 16), new T.MeshBasicMaterial({ color: blue, depthTest: false }))
+ego.add(lens, edges, dot); lens.renderOrder = 1; edges.renderOrder = 2; dot.renderOrder = 3; trail.renderOrder = 0
+const foot = new T.Mesh(new T.RingGeometry(.6, 1, 40).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: blue, transparent: true, opacity: .8, depthTest: false })); foot.visible = false; over.add(foot)
+function shapeLens(f, w, h) {
+  const d = .42 * unit, x = d * w / 2 / f, y = d * h / 2 / f, c = [[-x, y], [x, y], [x, -y], [-x, -y]]
+  lens.geometry.dispose(); lens.geometry = new T.PlaneGeometry(2 * x, 2 * y); lens.position.z = -d
+  const p = []; c.forEach((a, i) => { const b = c[(i + 1) % 4]; p.push(0, 0, 0, a[0], a[1], -d, a[0], a[1], -d, b[0], b[1], -d) })
+  edges.geometry.dispose(); edges.geometry = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(p, 3)); dot.scale.setScalar(.035 * unit)
+  lens.key = [f, w, h, unit].join()
+}
+
+// ---------------------------------------------------------------- world state
+let unit = 1, path = [], floors = [], floor = -1.4, chunks = new Map(), poses = [], pose = null, hasEgo = false, total = 0
+const egoP = V(), egoQ = new T.Quaternion(), fwd = V()
+const flip = new T.Matrix4().makeScale(1, -1, -1)     // camera axes: y down, z forward -> three's y up, z back
+function clear() {
+  chunks.forEach(c => { world.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose() })
+  chunks.clear(); path = []; floors = []; poses = []; pose = null; hasEgo = false; ego.visible = foot.visible = false; total = 0; floor = -1.4; drawTrail()
+}
+function addChunk(h, buf, at) {
+  const old = chunks.get(h.id); if (old) { world.remove(old.mesh); old.mesh.geometry.dispose(); old.mesh.material.dispose(); total -= old.n }
+  const q = new Uint16Array(buf, at, h.n * 4), g = new T.BufferGeometry()
+  g.setAttribute('position', new T.BufferAttribute(q, 4, true)); g.setAttribute('color', new T.BufferAttribute(new Uint8Array(buf, at + h.n * 8, h.n * 4), 4, true)); g.setAttribute('normal', new T.BufferAttribute(new Int8Array(buf, at + h.n * 12, h.n * 4), 4, true))
+  const lo = V(...h.lo), ext = V(...h.size); g.boundingSphere = new T.Sphere(lo.clone().addScaledVector(ext, .5), ext.length() / 2)
+  if (!chunks.size && h.n) unit = clamp(h.r50 * 260 / 3, .05, 50)
+  const mesh = new T.Points(g, new T.RawShaderMaterial({ vertexShader: cloudVS, fragmentShader: cloudFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, rad: { value: h.rad }, grow: { value: 1 }, born: { value: calm ? -99 : U.now.value }, reach: { value: Math.max(ext.z, .01) }, ms: { value: 1 } } }))
+  mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(h.m); mesh.frustumCulled = false
+  const c = { mesh, n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); chunks.set(h.id, c); world.add(mesh); total += h.n
+  // floor height near the camera, for the trail
+  if (h.n > 500) {
+    const p = V(), o = V().setFromMatrixPosition(mesh.matrix), ys = []
+    for (let i = 0; i < h.n; i += Math.ceil(h.n / 700)) { p.set(q[i * 4], q[i * 4 + 1], q[i * 4 + 2]).divideScalar(65535).multiply(ext).add(lo).applyMatrix4(mesh.matrix); if (Math.hypot(p.x - o.x, p.z - o.z) < 3.5 * unit) ys.push(p.y - o.y) }
+    if (ys.length > 40) { const y = ys.sort((a, b) => a - b)[ys.length * .06 | 0]; if (y < -.25 * unit) floor += (y - floor) * (floors.length ? .25 : 1) }
+  }
+}
+function place(c) { c.mesh.matrixWorldNeedsUpdate = true; const s = Math.hypot(...c.mesh.matrix.elements.slice(0, 3)); c.ms = c.mesh.material.uniforms.ms.value = s; c.ball.copy(c.mesh.geometry.boundingSphere).applyMatrix4(c.mesh.matrix) }
+function hide(id, idx) {
+  const c = chunks.get(id); if (!c) return; const a = c.mesh.geometry.attributes.position
+  let lo = 1e9, hi = 0; for (const i of idx) if (i < c.n) { a.array[i * 4 + 3] = 0; lo = Math.min(lo, i); hi = Math.max(hi, i) }
+  if (hi >= lo) { a.addUpdateRange(lo * 4, (hi - lo + 1) * 4); a.needsUpdate = true }
+}
+const moving = []
+function correct(d) {
+  for (const [id, m] of d.poses) { const c = chunks.get(id); if (c) moving.push({ c, a: c.mesh.matrix.clone(), b: new T.Matrix4().fromArray(m), t: U.now.value }) }
+  path = d.path.map(p => V(...p)); drawTrail(); toast('Recognised this place. The map has been straightened.')
+}
+function drawTrail() {
+  const n = path.length, g = new T.BufferGeometry()
+  if (n > 1) {
+    const pts = path.map((p, i) => V(p.x, p.y + (floors[i] ?? floor) + .02 * unit, p.z)), curve = new T.CatmullRomCurve3(pts, false, 'centripetal'), k = Math.min(n * 4, 3000), pos = [], e = [], ix = []
+    for (let i = 0; i <= k; i++) {
+      const u = i / k, p = curve.getPoint(u), t = curve.getTangent(u), s = V(-t.z, 0, t.x).normalize().multiplyScalar(.09 * unit)
+      pos.push(p.x + s.x, p.y, p.z + s.z, p.x - s.x, p.y, p.z - s.z); const a = Math.max(0, 1 - (k - i) / Math.min(k, 160)); e.push(-1, a, 1, a); if (i) { const j = i * 2; ix.push(j - 2, j - 1, j, j - 1, j + 1, j) }
+    }
+    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('e', new T.Float32BufferAttribute(e, 2)); g.setIndex(ix)
+  }
+  trail.geometry.dispose(); trail.geometry = g; trail.visible = n > 1
+}
+const M4 = new T.Matrix4()
+function onPose(d) {
+  M4.fromArray(d.m).multiply(flip); const p = V(), q = new T.Quaternion(); M4.decompose(p, q, V())
+  poses.push({ t: performance.now(), p, q }); if (poses.length > 60) poses.shift(); pose = d
+  if (!hasEgo) { hasEgo = true; egoP.copy(p); egoQ.copy(q); rig.target.copy(p); ego.visible = foot.visible = true; rig.head = rig.yawTo = Math.atan2(-fwd.set(0, 0, -1).applyQuaternion(q).x, -fwd.z) }
+}
+// The phone's pose arrives 15-30 times a second; glide between the samples so motion is as smooth as the display
+const LAG = 110
+function glide(now, dt) {
+  if (!poses.length) return
+  const t = now - LAG; let i = poses.length - 1; while (i > 0 && poses[i].t > t) i--
+  const a = poses[i], b = poses[Math.min(i + 1, poses.length - 1)], k = b === a ? 1 : clamp((t - a.t) / (b.t - a.t), 0, 1)
+  const p = a.p.clone().lerp(b.p, k), q = a.q.clone().slerp(b.q, k), e = 1 - Math.exp(-dt * 16)
+  if (egoP.distanceTo(p) > 4 * unit) egoP.copy(p); egoP.lerp(p, e); egoQ.slerp(q, e)
+  ego.position.copy(egoP); ego.quaternion.copy(egoQ); foot.position.set(egoP.x, egoP.y + floor + .03 * unit, egoP.z); foot.scale.setScalar(.13 * unit)
+  if (pose && lens.key !== [pose.f, pose.w, pose.h, unit].join()) shapeLens(pose.f, pose.w, pose.h)
+}
+
+// ---------------------------------------------------------------- camera rig
+const rig = { mode: 'chase', target: V(), goal: V(), head: 0, yaw: 0, yawTo: 0, pitch: .42, pitchTo: .42, dist: 3, distTo: 3, off: 0, eyes: 0, lookY: 0, lookP: 0, behind: false }
+const HOME = { chase: [.5, 3.4], top: [1.45, 9], free: [null, null], eyes: [0, null] }
+function setMode(m) {
+  if (m === 'free' && rig.mode !== 'free') { rig.goal.copy(rig.mode === 'eyes' ? egoP : rig.target); if (rig.mode === 'eyes') rig.pitchTo = .3 }
+  rig.mode = m; rig.off = 0; rig.lookY = rig.lookP = 0
+  const [p, d] = HOME[m]; if (p !== null && m !== 'eyes') rig.pitchTo = p; if (d) rig.distTo = d * unit
+  for (const b of $('modes').children) b.setAttribute('aria-checked', b.dataset.mode === m); behind(false)
+}
+function behind(on) { if (on !== rig.behind) { rig.behind = on; if (rig.mode === 'eyes') rig.lookY = on ? Math.PI : 0; else if (rig.mode === 'free') rig.yawTo += Math.PI; else rig.off = on ? Math.PI : 0 } $('behind').setAttribute('aria-pressed', on) }
+const near = (a, b) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a))
+const eyeP = V(), eyeQ = new T.Quaternion(), up = V(0, 1, 0), rp = V(), rq = new T.Quaternion(), m4 = new T.Matrix4(), E = new T.Euler(0, 0, 0, 'YXZ')
+let held = new Set(), dragging = 0
+function drive(dt) {
+  if (hasEgo) { fwd.set(0, 0, -1).applyQuaternion(egoQ); if (Math.hypot(fwd.x, fwd.z) > .25) rig.head = near(rig.head, rig.head + (near(rig.head, Math.atan2(-fwd.x, -fwd.z)) - rig.head) * (1 - Math.exp(-dt * 2.6))) }
+  const mv = V((held.has('d') ? 1 : 0) - (held.has('a') ? 1 : 0), (held.has('e') ? 1 : 0) - (held.has('q') ? 1 : 0), (held.has('s') ? 1 : 0) - (held.has('w') ? 1 : 0))
+  if (mv.lengthSq()) { if (rig.mode !== 'free') setMode('free'); rig.goal.add(mv.applyAxisAngle(up, rig.yaw).multiplyScalar(dt * (held.has('shift') ? 3 : 1.1) * Math.max(rig.dist, unit))) }
+  if (rig.mode !== 'free') { rig.goal.copy(egoP); if (rig.mode === 'chase' || rig.mode === 'top') rig.yawTo = rig.head + rig.off }
+  const k = 1 - Math.exp(-dt * (dragging ? 30 : 7)), kt = 1 - Math.exp(-dt * 9)
+  rig.yaw += (near(rig.yaw, rig.yawTo) - rig.yaw) * k; rig.pitch += (rig.pitchTo - rig.pitch) * k; rig.dist += (rig.distTo - rig.dist) * kt; rig.target.lerp(rig.goal, kt)
+  rig.eyes += ((rig.mode === 'eyes' ? 1 : 0) - rig.eyes) * (1 - Math.exp(-dt * 6)); if (Math.abs(rig.eyes - Math.round(rig.eyes)) < .002) rig.eyes = Math.round(rig.eyes)
+  const cp = Math.cos(rig.pitch); rp.set(Math.sin(rig.yaw) * cp, Math.sin(rig.pitch), Math.cos(rig.yaw) * cp).multiplyScalar(rig.dist).add(rig.target)
+  rq.setFromRotationMatrix(m4.lookAt(rp, rig.target, up))
+  rig.ly = (rig.ly || 0) + (rig.lookY - (rig.ly || 0)) * k; rig.lp = (rig.lp || 0) + (rig.lookP - (rig.lp || 0)) * k
+  eyeP.copy(egoP); E.setFromQuaternion(egoQ); const lean = Math.exp(-3 * Math.abs(rig.ly)); eyeQ.setFromEuler(E.set(E.x * lean + rig.lp, E.y + rig.ly, E.z * lean))
+  const e = rig.eyes * rig.eyes * (3 - 2 * rig.eyes); cam.position.lerpVectors(rp, eyeP, e); cam.quaternion.slerpQuaternions(rq, eyeQ, e)
+  const want = pose ? clamp(2 * Math.atan(pose.h / 2 / pose.f) * 57.3, 40, 90) : 58; cam.fov = 58 + (want - 58) * e
+  ego.visible = foot.visible = hasEgo && rig.eyes < .6; trail.visible = path.length > 1 && (rig.eyes < .6 || Math.abs(rig.ly) > 1)
+  lens.material.opacity = edges.material.opacity = 1 - e
+}
+
+const ptr = new Map(); let pinch = 0
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY, e.button || e.shiftKey ? 1 : 0]); dragging = ptr.size; pinch = 0; canvas.focus({ preventScroll: true }) })
+canvas.addEventListener('pointermove', e => {
+  const p = ptr.get(e.pointerId); if (!p) return
+  let dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY
+  if (ptr.size === 2) { const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoom(pinch / d); pinch = d; dx /= 2; dy /= 2 }
+  if (p[2] || ptr.size === 2) { if (rig.mode !== 'free') setMode('free'); const s = rig.dist * 1.1 / innerHeight; rig.goal.add(V(-dx * s, dy * s * Math.cos(rig.pitch), -dy * s * Math.sin(rig.pitch)).applyAxisAngle(up, rig.yaw)); return }
+  const s = .0052
+  if (rig.mode === 'eyes') { rig.lookY += dx * s * .7; rig.lookP = clamp(rig.lookP + dy * s * .7, -1.3, 1.3) }
+  else { if (rig.mode === 'free') rig.yawTo = near(rig.yaw, rig.yawTo) - dx * s; else rig.off -= dx * s; rig.pitchTo = clamp(rig.pitchTo + dy * s, -1.2, 1.54) }
+})
+for (const n of ['pointerup', 'pointercancel']) canvas.addEventListener(n, e => { ptr.delete(e.pointerId); dragging = ptr.size; pinch = 0 })
+const zoom = f => { if (rig.mode === 'eyes') { setMode('chase'); rig.dist = .3 * unit } rig.distTo = clamp(rig.distTo * f, .15 * unit, 80 * unit) }
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(clamp(e.deltaY, -80, 80) * (e.ctrlKey ? .012 : .0022))) }, { passive: false })
+canvas.addEventListener('contextmenu', e => e.preventDefault())
+canvas.addEventListener('dblclick', e => {       // orbit the clicked surface
+  const m = V(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2, .5).unproject(cam).sub(cam.position).normalize(), p = V(), o = cam.position; let best = null, score = .02
+  chunks.forEach(c => { if (!c.mesh.visible) return; const a = c.mesh.geometry.attributes.position, u = c.mesh.material.uniforms; for (let i = 0; i < c.n; i += 7) { if (!a.array[i * 4 + 3]) continue; p.set(a.array[i * 4], a.array[i * 4 + 1], a.array[i * 4 + 2]).divideScalar(65535).multiply(u.ext.value).add(u.lo.value).applyMatrix4(c.mesh.matrix).sub(o); const t = p.dot(m); if (t < .05) continue; const s = p.addScaledVector(m, -t).length() / t + t / unit * .0006; if (s < score) { score = s; best = t } } })
+  if (best) { setMode('free'); rig.goal.copy(o).addScaledVector(m, best); rig.distTo = Math.max(best * .6, .4 * unit) }
+})
+const typing = e => e.target.closest?.('input,dialog') || e.metaKey || e.ctrlKey || e.altKey
+addEventListener('keydown', e => { if (typing(e)) return; const k = e.key.toLowerCase(); if (k === 'b' && !e.repeat) behind(!rig.behind); const i = '1234'.indexOf(k); if (i >= 0) setMode(['chase', 'eyes', 'top', 'free'][i]); held.add(k) })
+addEventListener('keyup', e => held.delete(e.key.toLowerCase())); addEventListener('blur', () => held.clear())
+
+// ---------------------------------------------------------------- 60 fps: trade detail for smoothness, never the reverse
+const gov = { q: 1, avg: 16.7, slow: 0, wait: 3, calm: 0, goal: 18.6, sum: 0, k: 0, was: 0, vain: 0, fps: 60, n: 0, t: performance.now(), worst: 0, drawn: 0 }
+function govern(ms) {
+  gov.n++; gov.worst = Math.max(gov.worst, ms); if (ms > 120) return            // hidden tab or window switch
+  gov.avg += (ms - gov.avg) * .06; gov.sum += ms; gov.k++
+  if (gov.avg > gov.goal && gov.slow + ms > 250) {                              // did the last cut help at all?
+    const mean = gov.sum / gov.k; gov.vain = gov.was && mean > gov.was * .93 ? gov.vain + 1 : 0; gov.was = mean; gov.sum = gov.k = 0
+    if (gov.vain >= 3) { gov.goal = Math.min(mean * 1.12, 40); gov.q = 1; gov.vain = gov.was = gov.slow = 0; gov.avg = mean; return }   // a 30 or 50 Hz display: keep the detail
+  }
+  if (gov.avg > gov.goal) { gov.slow += ms; gov.calm = 0; if (gov.slow > 250) { gov.q = Math.max(.12, gov.q * .82); gov.slow = 0; gov.wait = Math.min(gov.wait * 1.6, 40); gov.avg = 16.7 } }
+  else { gov.slow = 0; gov.calm += ms / 1000; if (gov.calm > gov.wait && gov.q < 1) { gov.q = Math.min(1, gov.q * 1.12); gov.calm = 0 } }
+}
+let shown = ''
+function fit() {
+  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, 2) * clamp(.45 + gov.q * .55, .5, 1), step = Math.round(r * 8) / 8, key = [w, h, step].join(); if (key === shown) return; shown = key
+  gl.setPixelRatio(Math.min(devicePixelRatio, 2)); gl.setSize(w, h, false); cam.aspect = w / h; rt.setSize(w * step | 0, h * step | 0); post.uniforms.res.value.set(rt.width, rt.height); post.uniforms.r.value = Math.max(1, step * .9)
+}
+const fr = new T.Frustum()
+function detail() {
+  U.px.value = rt.height / 2 / Math.tan(cam.fov * Math.PI / 360); fr.setFromProjectionMatrix(m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
+  const list = []; let sum = 0
+  chunks.forEach(c => {
+    if (!(c.mesh.visible = c.n > 0 && fr.intersectsSphere(c.ball))) return
+    const d = Math.max(c.ball.center.distanceTo(cam.position) - c.ball.radius * .75, .4 * unit), px = c.r50 * c.ms * U.px.value * 2.2 / d
+    c.f = clamp(px * px * .8, .04, 1); sum += c.n * c.f; list.push(c)
+  })
+  const budget = 1.9e6 * gov.q, k = Math.min(1, budget / Math.max(sum, 1)); gov.drawn = 0
+  for (const c of list) { const f = c.f * k, n = Math.ceil(c.n * f); c.mesh.geometry.setDrawRange(0, n); c.mesh.material.uniforms.grow.value = Math.min(3.2, 1 / Math.sqrt(f)); gov.drawn += n }
+}
+let last = performance.now()
+function frame(now) {
+  requestAnimationFrame(frame); const ms = now - last, dt = Math.min(ms / 1000, .1); last = now; U.now.value = now / 1000; govern(ms); fit()
+  for (let i = moving.length; i--;) { const m = moving[i], k = clamp((U.now.value - m.t) / .8, 0, 1), e = k * k * (3 - 2 * k); for (let j = 0; j < 16; j++) m.c.mesh.matrix.elements[j] = m.a.elements[j] + (m.b.elements[j] - m.a.elements[j]) * e; place(m.c); if (k === 1) moving.splice(i, 1) }
+  glide(now, dt); drive(dt)
+  cam.near = .02 * unit; cam.far = 120 * unit; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); detail()
+  const pu = post.uniforms; pu.nf.value.set(cam.near, cam.far); pu.far.value = 90 * unit; pu.tilt.value.set(cam.fov / 57.3, Math.asin(clamp(fwd.set(0, 0, -1).applyQuaternion(cam.quaternion).y, -1, 1)))
+  U.eye.value.copy(cam.position); U.ego.value.copy(rig.mode === 'free' ? rig.target : egoP); U.soft.value = .12 * unit
+  const inside = hasEgo && U.open.value && rig.eyes < .5, y = U.ego.value.y + .4 * unit
+  rig.lid = (rig.lid ?? 6) + ((inside && cam.position.y > y ? 0 : 6) - (rig.lid ?? 6)) * (1 - Math.exp(-dt * 6)); U.cut.value = rig.lid > 5.9 ? 1e6 : y + rig.lid * unit
+  U.tube.value = inside && rig.mode === 'chase' ? .7 * unit : 0
+  gl.setRenderTarget(rt); gl.setClearColor(0, 0); gl.clear(); gl.render(world, cam)
+  gl.setRenderTarget(null); gl.clear(); gl.render(postScene, postCam); gl.render(over, cam)
+}
+requestAnimationFrame(frame)
+setInterval(() => { const t = performance.now(); gov.fps = gov.n * 1000 / (t - gov.t); gov.t = t; gov.n = 0; stats(); gov.worst = 0 }, 1000)
+
+// ---------------------------------------------------------------- interface
+const BLURB = { small: 'Fastest. Best for walking.', base: 'Sharper, about half the speed.', full: 'Best geometry. Move slowly.' }
+let S = {}, hint = null
+function toast(m) { $('toast').textContent = m; $('toast').hidden = false; clearTimeout(hint); hint = setTimeout(() => $('toast').hidden = true, 3500) }
+function status() {
+  if (replay) return
+  const el = $('status'), [c, m] = S.loading ? ['busy', 'Loading the model'] : S.off ? ['bad', 'Wake has stopped on this Mac. Start it again.'] : !S.model ? ['busy', 'Starting up'] :
+    S.state === 'lost' ? ['bad', 'Lost the way. Point the phone at something already mapped.'] : S.state === 'paused' ? ['', chunks.size ? 'Phone paused. The world is still here.' : 'Phone paused'] : S.state === 'tracking' ? ['on', 'Mapping live'] : ['', 'Waiting for your phone']
+  if (el.className !== c) el.className = c; const s = el.lastElementChild; if (s.textContent !== m) s.textContent = m
+}
+const num = n => n >= 1e6 ? (n / 1e6).toFixed(2) + ' M' : n >= 1e4 ? Math.round(n / 1e3) + ' k' : String(n)
+function stats() {
+  if ($('panel').hidden) return; const r = [['View', Math.round(gov.fps) + ' fps'], ['Points drawn', num(gov.drawn) + ' of ' + num(S.points ?? total)]]
+  if (S.model_ms) r.push(['World update', S.model_ms + ' ms']); if (S.track_ms) r.push(['Camera tracking', S.track_ms + ' ms']); if (S.fps) r.push(['Phone video', S.fps + ' fps'])
+  r.push(['Keyframes', S.keyframes ?? chunks.size]); if (S.loops) r.push(['Places recognised', S.loops]); if (S.gpu_gb) r.push(['Model memory', S.gpu_gb + ' GB'], ['Memory free', S.free_gb + ' GB'])
+  $('stats').replaceChildren(...r.flatMap(([a, b]) => { const x = document.createElement('dt'), y = document.createElement('dd'); x.textContent = a; y.textContent = b; return [x, y] }))
+}
+function models(list, want) {
+  $('models').replaceChildren(...Object.entries(list).map(([k, label]) => { const b = document.createElement('button'), s = document.createElement('small'); b.role = 'radio'; b.dataset.key = k; b.setAttribute('aria-checked', k === want); b.append(label, s); s.textContent = BLURB[k] || ''; b.onclick = () => { mark(k); send({ do: 'model', key: k }) }; return b }))
+}
+const mark = k => { for (const b of $('models').children) b.setAttribute('aria-checked', b.dataset.key === k) }
+$('modes').onclick = e => e.target.dataset.mode && setMode(e.target.dataset.mode); $('behind').onclick = () => behind(!rig.behind)
+$('more').onclick = () => { const p = $('panel'); p.hidden = !p.hidden; $('more').setAttribute('aria-expanded', !p.hidden); stats() }
+$('cutaway').onchange = e => U.open.value = +e.target.checked
+$('size').oninput = e => U.size.value = +e.target.value; $('carve').onchange = e => send({ do: 'carve', on: e.target.checked })
+$('save').onclick = () => location.href = 'world.ply'
+let sure = 0; $('reset').onclick = e => { if (sure) { send({ do: 'reset' }); done() } else { e.target.textContent = 'Erase world?'; sure = setTimeout(done, 3000) } function done() { clearTimeout(sure); sure = 0; e.target.textContent = 'Start over' } }
+let dismissed = false; $('connect').onclick = () => { $('pair').showModal(); $('later').focus() }; $('later').onclick = () => { dismissed = true; $('pair').close() }; $('pair').addEventListener('cancel', () => dismissed = true)
+let seen = false
+async function video(buf, at) {
+  const b = await createImageBitmap(new Blob([new Uint8Array(buf, at)], { type: 'image/jpeg' })).catch(() => null); if (!b) return; const c = $('video')
+  if (c.width !== b.width || c.height !== b.height) { c.width = b.width; c.height = b.height; videoTex.dispose(); $('live').className = b.height > b.width ? 'tall' : '' }
+  c.getContext('2d').drawImage(b, 0, 0); b.close(); videoTex.needsUpdate = true; $('live').hidden = false
+}
+
+// ---------------------------------------------------------------- messages
+const text = new TextDecoder()
+function binary(buf, off = 0) { const n = new DataView(buf).getUint32(off, true); handle(JSON.parse(text.decode(new Uint8Array(buf, off + 4, n))), buf, off + 4 + n) }
+function handle(d, buf, at) {
+  switch (d.type) {
+    case 'chunk': addChunk(d, buf, at); break
+    case 'hide': hide(d.id, new Uint32Array(buf, at, d.n)); break
+    case 'video': video(buf, at); break
+    case 'pose': onPose(d); break
+    case 'path': if (d.all) { path = d.all.map(p => V(...p)); floors = [] } else { path.push(V(...d.add)); floors.push(floor) } drawTrail(); break
+    case 'poses': correct(d); break
+    case 'reset': clear(); break
+    case 'loading': S.loading = true; status(); break
+    case 'loaded': S.loading = false; mark(d.model); status(); break
+    case 'error': S.loading = false; toast(d.message); break
+    case 'hello': models(d.models, d.want); $('carve').checked = d.carve; $('qr').src = 'qr.svg'; clear(); S = {}; break
+    case 'stats': S = { loading: S.loading && d.model !== d.want, ...d }; status(); if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
+  }
+}
+let ws; const send = d => ws?.readyState === 1 && ws.send(JSON.stringify(d))
+function dial() {
+  ws = new WebSocket(`ws://${location.host}/ws`); ws.binaryType = 'arraybuffer'
+  ws.onmessage = e => typeof e.data === 'string' ? handle(JSON.parse(e.data)) : binary(e.data)
+  ws.onclose = () => { S = { off: true }; status(); setTimeout(dial, 1500) }
+}
+async function play(url) {
+  const root = document.documentElement, repo = root.dataset.repo
+  $('models').closest('section').hidden = true; $('save').parentElement.hidden = true; $('carve').closest('label').hidden = true
+  if (repo) { $('connect').textContent = 'Get the app'; $('connect').onclick = () => location.href = repo } else $('connect').hidden = true
+  const note = t => { $('status').className = 'on'; $('status').lastElementChild.textContent = t }
+  S = { model: 'demo', state: 'tracking' }; $('status').className = 'busy'; $('status').lastElementChild.textContent = 'Loading a recorded walk'
+  const r = await fetch(url); if (!r.ok) { $('status').className = 'bad'; $('status').lastElementChild.textContent = 'The recorded walk didn’t load. Reload the page to try again.'; return }
+  // play while it downloads; a slow connection only stretches the walk
+  const reader = r.body.getReader(), parts = []; let have = 0, clock = null
+  const take = async n => {
+    while (have < n) { const { done, value } = await reader.read(); if (done) return null; parts.push(value); have += value.length }
+    const out = new Uint8Array(n); let k = 0
+    while (k < n) { const p = parts[0], m = Math.min(p.length, n - k); out.set(p.subarray(0, m), k); k += m; if (m === p.length) parts.shift(); else parts[0] = p.subarray(m) }
+    have -= n; return out.buffer
+  }
+  for (let head; (head = await take(8));) {
+    const dv = new DataView(head), t = dv.getUint32(0, true), body = await take(dv.getUint32(4, true)); if (!body) break
+    if (clock === null) { clock = performance.now() - t; note('Recorded walk through a test building') }
+    const wait = t - (performance.now() - clock); if (wait > 4) await new Promise(r => setTimeout(r, wait)); else if (wait < -250) clock -= wait
+    binary(body)
+  }
+  note('End of the walk. Look around.')
+}
+window.wake = { path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
+if (replay) play(replay); else dial()
