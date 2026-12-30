@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Wake camera</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f1112">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden;background:#0f1112;color:#f4f5f6;font:17px/1.4 -apple-system,BlinkMacSystemFont,Roboto,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .5s}.live video{opacity:1}
+main{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;gap:14px;
+  padding:max(20px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
+#intro{margin:auto 0 0}h1{font-size:40px;font-weight:600;letter-spacing:-.035em;line-height:1.05;margin:0 0 12px}
+ul{list-style:none;padding:0;margin:0 0 12px;color:#b4b9be}li{padding:9px 0;border-top:1px solid #ffffff1c}li b{color:#f4f5f6;font-weight:500}
+#hud{position:absolute;top:max(16px,env(safe-area-inset-top));left:16px;right:16px;display:flex;justify-content:center}
+#say{display:flex;gap:9px;align-items:center;background:#0f1112cc;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-radius:16px;padding:10px 16px;font-weight:500}
+#say i{flex:none;width:9px;height:9px;border-radius:50%;background:#8b9197}.on #say i{background:#2fc272}.bad #say i{background:#ff6047}.wait #say i{background:#6f97ff}
+button{font:inherit;font-weight:600;width:100%;min-height:56px;border:0;border-radius:18px;background:#f4f5f6;color:#0f1112}
+.live button{background:#0f1112cc;color:#f4f5f6;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);width:auto;align-self:center;padding:0 34px}
+button:active{transform:scale(.98)}:focus-visible{outline:3px solid #6f97ff;outline-offset:3px}
+</style>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<main>
+  <div id="hud" hidden role="status"><div id="say"><i></i><span></span></div></div>
+  <section id="intro">
+    <h1>Your camera builds the world on your Mac</h1>
+    <ul>
+      <li><b>Walk at an easy pace.</b> Sideways and forward both work.</li>
+      <li><b>Turn slowly.</b> Take two or three seconds around a corner.</li>
+      <li><b>Keep the phone steady</b> and the room well lit.</li>
+    </ul>
+    <p id="err" role="alert" hidden style="color:#ff8d78;margin:0 0 12px"></p>
+  </section>
+  <button id="go">Start</button>
+</main>
+<script>
+const $ = i => document.getElementById(i), key = new URLSearchParams(location.search).get('k') || '', cam = $('cam')
+let device = null; try { device = localStorage.wake ||= Math.random().toString(36).slice(2, 12) } catch { device = Math.random().toString(36).slice(2, 12) }
+const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { alpha: false })
+let stream, on = false, flying = 0, lock, tilt = null, failed = 0, n = 0, quality = .8, lag = 60, lastSent = 0
+
+function say(cls, text) { document.body.className = on ? 'live ' + cls : ''; if ($('say').lastChild.textContent !== text) $('say').lastChild.textContent = text }
+// Phone attitude -> camera attitude. Browser angles are Z-X'-Y'' (alpha, beta, gamma), earth z up.
+addEventListener('deviceorientation', e => { if (e.beta !== null) tilt = [e.alpha || 0, e.beta, e.gamma] })
+function attitude() {
+  if (!tilt) return {}
+  const [a, b, g] = tilt.map(x => x * Math.PI / 180), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g)
+  const R = [[ca * cg - sa * sb * sg, -sa * cb, ca * sg + sa * sb * cg], [sa * cg + ca * sb * sg, ca * cb, sa * sg - ca * sb * cg], [-cb * sg, sb, cb * cg]]
+  const t = (screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t)
+  // image right, image down and viewing direction in phone axes, turned with the screen
+  const ax = [[c, -s, 0], [-s, -c, 0], [0, 0, -1]], C = R.map(r => ax.map(v => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]))
+  const T = C[0][0] + C[1][1] + C[2][2]; let q
+  if (T > 0) { const k = Math.sqrt(T + 1) * 2; q = [(C[2][1] - C[1][2]) / k, (C[0][2] - C[2][0]) / k, (C[1][0] - C[0][1]) / k, k / 4] }
+  else { const i = C[0][0] > C[1][1] ? (C[0][0] > C[2][2] ? 0 : 2) : (C[1][1] > C[2][2] ? 1 : 2), j = (i + 1) % 3, l = (i + 2) % 3, k = Math.sqrt(1 + C[i][i] - C[j][j] - C[l][l]) * 2; q = []; q[i] = k / 4; q[j] = (C[j][i] + C[i][j]) / k; q[l] = (C[l][i] + C[i][l]) / k; q[3] = (C[l][j] - C[j][l]) / k }
+  return { q: q.map(x => +x.toFixed(5)), up: C[2].map(x => +x.toFixed(4)) }
+}
+const next = f => cam.requestVideoFrameCallback ? cam.requestVideoFrameCallback(f) : setTimeout(f, 33)
+function tick() {
+  if (!on) return; next(tick); const now = performance.now()
+  if (flying >= 2 || !cam.videoWidth || now - lastSent < 30) return
+  lastSent = now; flying++; const meta = { t: ++n, device, ...attitude() }, r = Math.min(1, 640 / Math.max(cam.videoWidth, cam.videoHeight)), w = Math.round(cam.videoWidth * r), h = Math.round(cam.videoHeight * r)
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
+  ctx.drawImage(cam, 0, 0, w, h); canvas.toBlob(b => post(b, meta), 'image/jpeg', quality)
+}
+async function post(blob, meta) {
+  const t = performance.now(), stop = new AbortController(), timer = setTimeout(() => stop.abort(), 4000)
+  try {
+    const r = await fetch('frame?k=' + encodeURIComponent(key), { method: 'POST', body: blob, headers: { 'X-Meta': JSON.stringify(meta) }, signal: stop.signal })
+    if (r.status === 403) { end('This link has expired. Scan the code on your Mac again.'); return }
+    const d = await r.json(); failed = 0; lag += (performance.now() - t - lag) * .1; quality = lag > 140 ? .55 : lag > 80 ? .7 : .82
+    if (!on) return
+    if (r.status === 409) say('bad', 'Another phone is connected'); else if (d.state === 'loading') say('wait', 'Getting ready'); else if (d.state === 'lost') say('bad', 'Point back at something you filmed')
+    else say('on', d.keyframes < 3 ? 'Move to build the world' : 'Building your world')
+  } catch { if (on && ++failed > 5) say('bad', 'Can’t reach your Mac') } finally { clearTimeout(timer); flying-- }
+}
+async function awake() { try { lock = await navigator.wakeLock?.request('screen') } catch {} }
+function end(msg) { on = false; stream?.getTracks().forEach(t => t.stop()); stream = null; lock?.release?.(); document.body.className = ''; $('hud').hidden = true; $('intro').hidden = false; $('go').textContent = n ? 'Start again' : 'Start'; $('err').hidden = !msg; $('err').textContent = msg || '' }
+$('go').onclick = async () => {
+  if (on) return end()
+  $('err').hidden = true
+  try { await DeviceOrientationEvent?.requestPermission?.() } catch {}        // iPhone asks; the app also works without it
+  if (!navigator.mediaDevices) return end('The camera needs a secure page. Open the https link from the code on your Mac.')
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } } }) }
+  catch (e) { return end(e.name === 'NotAllowedError' ? 'Camera access is off. Allow it for this page in your browser settings, then tap Start.' : 'The camera didn’t open. Close other camera apps and try again.') }
+  cam.srcObject = stream; await cam.play().catch(() => {}); on = true; $('intro').hidden = true; $('hud').hidden = false; $('go').textContent = 'Stop'; say('wait', 'Connecting to your Mac'); awake(); next(tick)
+}
+document.addEventListener('visibilitychange', () => { if (on && document.visibilityState === 'visible') { awake(); cam.play().catch(() => {}) } })
+</script>
+</html>
