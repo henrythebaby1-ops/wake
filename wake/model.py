@@ -21,7 +21,9 @@ PAPER_URL = "https://download.europe.naverlabs.com/dune/dune_vitbase14_448_paper
 
 # long side, short side in pixels, patch size
 MODELS = {
+    "fast": dict(label="Fast", net="small", size=(280, 210), patch=14),
     "small": dict(label="Small", net="small", size=(336, 252), patch=14),
+    "smallhd": dict(label="Small HD", net="small", size=(448, 336), patch=14),
     "base": dict(label="Base", net="base", size=(448, 336), patch=14),
     "full": dict(label="Full MASt3R", net="full", size=(512, 384), patch=16),
 }

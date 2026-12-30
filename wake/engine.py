@@ -18,12 +18,11 @@ import cv2
 import mlx.core as mx
 import numpy as np
 import psutil
-from scipy.linalg import expm, logm
 
 from .model import CACHE, MODELS, Model
 
 LONG, SHORT = 640, 480                      # tracking image size
-CONF = {"small": 1.6, "base": 1.6, "full": 2.5}
+CONF = {"full": 2.5}                        # least confidence worth showing; 1.6 for the rest
 PHI = .78                                   # typical phone main camera: focal length / long side
 LENS = CACHE / "wake-lenses.json"           # focal lengths learned per phone
 FLIP = np.diag([1., -1., -1.])              # camera (y down, z forward) -> world (y up)
@@ -56,6 +55,26 @@ def quat(q):
     return np.array([[1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)], [2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)], [2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]])
 
 
+def expm(A):
+    """Matrix exponential of a small matrix."""
+    k = max(0, int(np.ceil(np.log2(np.abs(A).sum(1).max() + 1e-12))) + 4); A = A / 2 ** k; X = term = np.eye(len(A))
+    for i in range(1, 12): term = term @ A / i; X = X + term
+    for _ in range(k): X = X @ X
+    return X
+
+
+def logm(M):
+    """Matrix logarithm: take square roots until M is close to the identity, then use the series."""
+    k = 0; I = np.eye(len(M))
+    while np.abs(M - I).sum(1).max() > .05 and k < 40:
+        Y, Z = M, I                                       # Denman-Beavers square root
+        for _ in range(30): Y, Z = (Y + np.linalg.inv(Z)) / 2, (Z + np.linalg.inv(Y)) / 2
+        M = Y; k += 1
+    A = M - I; X, P = 0 * I, I
+    for i in range(1, 16): P = P @ A; X = X - (-1) ** i * P / i
+    return X * 2 ** k
+
+
 def scale_of(M):
     return float(np.cbrt(np.linalg.det(M[:3, :3])))
 
@@ -67,17 +86,27 @@ def rigid(M):
 
 
 class Frame:
-    def __init__(self, bgr, portrait, meta):
+    def __init__(self, bgr, portrait, meta, raw=None):
         tw, th = (SHORT, LONG) if portrait else (LONG, SHORT)
         h, w = bgr.shape[:2]
         r = max(tw / w, th / h)
         cw, ch = min(w, round(tw / r)), min(h, round(th / r)); x, y = (w - cw) // 2, (h - ch) // 2
+        self.raw, self.crop = raw, (y, y + ch, x, x + cw)
         self.bgr = cv2.resize(bgr[y:y+ch, x:x+cw], (tw, th), interpolation=cv2.INTER_AREA if r < 1 else cv2.INTER_LINEAR)
         self.gray = cv2.cvtColor(self.bgr, cv2.COLOR_BGR2GRAY)
         self.unit = r * max(w, h)           # focal in tracking pixels = phi * unit
         self.meta, self.time = meta, time.time()
         self.T = self.ref = None; self.n = 0; self.left = 0.; self.turn = 0.   # tracked pose, relative to keyframe ref
         self.sharp = float(cv2.Laplacian(self.gray[::2, ::2], cv2.CV_32F).var())
+
+    def photo(self):
+        """The sharpest picture there is of this view, as JPEG, with the same edges as bgr."""
+        im = self.bgr
+        if self.raw is not None:
+            a, b, c, d = self.crop; im = cv2.imdecode(np.frombuffer(self.raw, np.uint8), 1)[a:b, c:d]
+        r = 960 / max(im.shape[:2])
+        if r < 1: im = cv2.resize(im, None, fx=r, fy=r, interpolation=cv2.INTER_AREA)
+        return cv2.imencode(".jpg", im, [1, 90])[1]
 
     def rgb(self, w, h):
         return np.ascontiguousarray(cv2.resize(self.bgr, (w, h), interpolation=cv2.INTER_AREA)[..., ::-1])
@@ -88,7 +117,7 @@ class Keyframe:
         self.id, self.gray, self.f, self.M, self.time = i, frame.gray, f, M, frame.time
         self.t = frame.meta.get("t")
         self.pts, self.ok, self.feat, self.model = pts, ok, feat, model
-        self.jpg = cv2.imencode(".jpg", frame.bgr, [1, 88])[1]
+        self.jpg, self.wh = frame.photo(), frame.gray.shape[::-1]
         self.shown = self.colors = self.rad = self.votes = None
         self.kp = self.desc = self.kp3 = self._w = None
         self.q, self.solid = frame.meta.get("q"), False   # phone orientation; whether the pose came from feature tracks
@@ -105,7 +134,7 @@ class Keyframe:
 
 
 class Engine:
-    def __init__(self, emit, key="small"):
+    def __init__(self, emit, key="small", threads=True):
         self.emit, self.want, self.model = emit, key, None
         self.lock = threading.RLock()
         self.cv = threading.Condition()
@@ -115,9 +144,10 @@ class Engine:
         self.carve = True
         self.proc = psutil.Process()
         self.times, self.ttimes, self.arrive = deque(maxlen=20), deque(maxlen=40), deque(maxlen=60)
-        self.epoch, self.recall = 0, None
+        self.epoch, self.recall, self.used = 0, None, None
         self.reset()
         self.running = True
+        if not threads: return                                      # the browser version calls each part itself
         self.threads = [threading.Thread(target=t, daemon=True) for t in (self._track_loop, self._map_loop, self._loop_loop)]
         for t in self.threads: t.start()
 
@@ -168,19 +198,23 @@ class Engine:
                 while self.inbox is None and self.running: self.cv.wait(.5)
                 item, self.inbox = self.inbox, None
             if item is None: continue
-            t, epoch = time.perf_counter(), self.epoch
-            try:
-                bgr = cv2.imdecode(np.frombuffer(item[0], np.uint8), cv2.IMREAD_COLOR)
-                if bgr is None: continue
-                if self.portrait is None: self.portrait = bgr.shape[0] > bgr.shape[1]
-                fr = Frame(bgr, self.portrait, item[1])
-                self._track(fr)
-            except cv2.error:
-                self.lost += 1; continue
-            if epoch != self.epoch: continue
-            self.latest = fr; self.recent.append(fr)
-            self.ttimes.append((time.perf_counter() - t) * 1e3)
+            self._see(item)
             with self.cv: self.cv.notify_all()
+
+    def _see(self, item):
+        """Track the camera in one video frame."""
+        t, epoch = time.perf_counter(), self.epoch
+        try:
+            bgr = cv2.imdecode(np.frombuffer(item[0], np.uint8), cv2.IMREAD_COLOR)
+            if bgr is None: return
+            if self.portrait is None: self.portrait = bgr.shape[0] > bgr.shape[1]
+            fr = Frame(bgr, self.portrait, item[1], item[0])
+            self._track(fr)
+        except cv2.error:
+            self.lost += 1; return
+        if epoch != self.epoch: return
+        self.latest = fr; self.recent.append(fr)
+        self.ttimes.append((time.perf_counter() - t) * 1e3)
 
     def _seed(self, kf):
         """Trackable corners of a keyframe with their 3D positions."""
@@ -201,7 +235,7 @@ class Engine:
             guess = None
             if fresh:
                 old, tr = tr, self._seed(ref)
-                if tr is None: return
+                if tr is None: self.lost += 1; self.request = True; return
                 if old is not None and self.lost == 0:   # where the camera is now, seen from the new keyframe
                     C = np.linalg.inv(old["T"]); C[:3, 3] *= scale_of(old["kf"].M)
                     G = rigid(old["kf"].M) @ C                       # world <- camera
@@ -257,28 +291,34 @@ class Engine:
 
     # ---------------------------------------------------------------- mapper
     def _map_loop(self):
-        used = None
         while self.running:
-            self._ensure_model()
             with self.cv:
-                if self.latest is used or not (self.request or self.ref is None): self.cv.wait(.05)
-            fr = self.latest
-            if self.model is None or fr is None or fr is used or not (self.request or self.ref is None): continue
-            used = fr
-            if self.ref is not None:
-                if self.lost > 2: fr = self._catch_up(fr)
-                elif fr.turn > 22 or fr.left < .4:                 # turning fast: do not skip past the overlap
-                    ref = self.ref
-                    fr = next((g for g in reversed(list(self.recent)) if g.ref is ref and g.turn <= 22 and g.left >= .4 and g.time > ref.time + .05), fr)
-            if self.state == "tracking" and self.ref is not None and fr.sharp < .45 * self.sharp:
-                self.sharp *= .97; continue                        # motion blur: wait for a crisper frame
-            self.sharp = .8 * (self.sharp or fr.sharp) + .2 * fr.sharp
-            t = time.perf_counter()
-            try:
-                self._map(fr, self.epoch)
-            except Exception:
-                traceback.print_exc()                              # one bad frame must not end the session
-            self.times.append((time.perf_counter() - t) * 1e3)
+                if not self._wanted(): self.cv.wait(.05)
+            self._map_next()
+
+    def _wanted(self): return self.latest is not self.used and (self.request or self.ref is None)
+
+    def _map_next(self):
+        """Map one frame if there is one worth mapping."""
+        self._ensure_model()
+        fr = self.latest
+        if self.model is None or fr is None or not self._wanted(): return False
+        self.used = fr
+        if self.ref is not None:
+            if self.lost > 2: fr = self._catch_up(fr)
+            elif fr.turn > 22 or fr.left < .4:                 # turning fast: do not skip past the overlap
+                ref = self.ref
+                fr = next((g for g in reversed(list(self.recent)) if g.ref is ref and g.turn <= 22 and g.left >= .4 and g.time > ref.time + .05), fr)
+        if self.state == "tracking" and self.ref is not None and fr.sharp < .45 * self.sharp:
+            self.sharp *= .97; return False                    # motion blur: wait for a crisper frame
+        self.sharp = .8 * (self.sharp or fr.sharp) + .2 * fr.sharp
+        t = time.perf_counter()
+        try:
+            self._map(fr, self.epoch)
+        except Exception:
+            traceback.print_exc()                              # one bad frame must not end the session
+        self.times.append((time.perf_counter() - t) * 1e3)
+        return True
 
     def _catch_up(self, fr):
         """After losing track, continue from just after the last keyframe instead of from now."""
@@ -405,7 +445,7 @@ class Engine:
         return dict(T=T, pts=(r * z[..., None]).astype(np.float32), conf=cn, inliers=inl, fit=fit, agree=agree, cmed=float(np.median(cn)))
 
     def _fits(self, res, inliers=.5, fit=.45, conf=.8):
-        return bool(res) and res["inliers"] > inliers and res["fit"] > fit and res["cmed"] > CONF[self.model.key] * conf
+        return bool(res) and res["inliers"] > inliers and res["fit"] > fit and res["cmed"] > CONF.get(self.model.key, 1.6) * conf
 
     def _gravity(self, meta):
         try:
@@ -420,9 +460,11 @@ class Engine:
         m = self.model
         rgb = fr.rgb(m.w, m.h)
         if rgb.shape[:2] != (m.h, m.w) or (fr.gray.shape[0] > fr.gray.shape[1]) != m.portrait: return
+        if self.ref is None and fr.gray.std() < 12: return         # black or blank: no world can start here
         feat = m.encode(rgb)
         if self.ref is None:
             p, c, _, _ = m.decode(feat, feat)
+            if np.median(c) < CONF.get(m.key, 1.6) * .75 or len(cv2.goodFeaturesToTrack(fr.gray, 60, .006, 11) if fr.gray.any() else ()) < 25: return
             with self.lock:
                 if epoch != self.epoch: return
                 self._lens(fr.meta)
@@ -438,7 +480,10 @@ class Engine:
             # maybe the camera looks at some earlier part of the world
             for kf, *_ in self._similar(fr, [k for k in self.kfs if k is not ref], 2):
                 res = self._pair(kf, feat, f); track = None
-                if self._fits(res): ref = kf; break
+                try: S = quat(kf.q).T @ quat(fr.meta.get("q"))      # a look-alike place seldom matches the phone's heading too
+                except (TypeError, ValueError): S = None
+                if res and S is not None and angle(S.T @ res["T"][:3, :3].T) > 25: continue
+                if self._fits(res, *((.5, .45) if S is not None else (.65, .55))): ref = kf; break
             else:
                 self.misses += 1; return
         with self.lock:
@@ -452,7 +497,7 @@ class Engine:
     # keyframe insertion ------------------------------------------------
     def _add(self, fr, M, pts, conf, feat):
         m = self.model; h, w = conf.shape; z = pts[..., 2]
-        thr = max(CONF[m.key], .3 * float(np.median(conf)))
+        thr = max(CONF.get(m.key, 1.6), .3 * float(np.median(conf)))
         inv = (1 / np.maximum(z, 1e-3)).astype(np.float32)
         bend = abs(cv2.Laplacian(inv, cv2.CV_32F, ksize=1)) * z    # zero on planes, large at silhouettes
         edge = cv2.dilate((bend > .035).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
@@ -461,15 +506,19 @@ class Engine:
         if self.kfs: self._steady(kf); M = kf.M
         fm = kf.f * w / fr.gray.shape[1]
         sure = conf > max(thr * 1.2, float(np.median(conf)) * .8)
-        new = good & ~self._cover(kf, good, z, sure, fm)
+        foot = z / fm; gap = np.maximum(abs(cv2.Sobel(z, cv2.CV_32F, 1, 0, ksize=1)), abs(cv2.Sobel(z, cv2.CV_32F, 0, 1, ksize=1))) / 2
+        coarse = np.sqrt(foot * np.clip(cv2.blur(gap, (5, 5)), foot, foot * 12))      # detail a point carries: worse when far or seen at a slant
+        rgb = fr.rgb(w, h).astype(np.float32); kf.gain = np.ones(3, np.float32)
+        good = good & (cv2.blur(gap, (5, 5)) < foot * 9)                              # surface seen edge-on would only smear; a later view fills it
+        new = good & ~self._cover(kf, good, z, sure, fm, coarse, rgb)
+        new = cv2.morphologyEx(new.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0      # no stray slivers
         # random order lets the viewer draw any prefix as a coarser level of detail
         idx = np.random.permutation(np.flatnonzero(new))
         kf.shown = kf.pts.reshape(-1, 3)[idx]
-        kf.colors = fr.rgb(w, h).reshape(-1, 3)[idx]
-        foot = z / fm; gap = np.maximum(abs(cv2.Sobel(z, cv2.CV_32F, 1, 0, ksize=1)), abs(cv2.Sobel(z, cv2.CV_32F, 0, 1, ksize=1))) / 2
-        kf.foot = foot.reshape(-1)[idx].astype(np.float32)          # detail this point carries
+        kf.colors = np.clip(rgb.reshape(-1, 3)[idx] * kf.gain, 0, 255).astype(np.uint8)
+        kf.foot = coarse.reshape(-1)[idx].astype(np.float32)
         kf.normals = normals(kf.pts).reshape(-1, 3)[idx]
-        kf.rad = np.clip(np.hypot(gap, foot) * .8, foot, foot * 6).reshape(-1)[idx].astype(np.float32)   # drawn size closes gaps on slanted surfaces
+        kf.rad = np.clip(np.hypot(gap, foot) * .95, foot * .9, foot * 6).reshape(-1)[idx].astype(np.float32)   # drawn size closes gaps on slanted surfaces
         kf.votes = np.zeros(len(idx), np.uint8)
         kp, d = self.orb.detectAndCompute(fr.gray, None)
         if d is not None:
@@ -482,14 +531,14 @@ class Engine:
         self.emit("chunk", dict(kf=kf, hidden=None))
         return kf
 
-    def _cover(self, kf, good, z, sure, fm):
+    def _cover(self, kf, good, z, sure, fm, coarse, rgb):
         """Which pixels already exist in the world. Also retires points the new view sees through."""
         h, w = z.shape; cover = np.zeros((h, w), np.uint8)
         if not self.kfs or not good.any(): return cover > 0
         s = scale_of(kf.M); c = kf.M[:3, 3]; look = kf.M[:3, 2] / s; reach = float(np.percentile(z[good], 95)) * s
         def rank(k): return np.linalg.norm(k.M[:3, 3] - c) + reach * .3 * (1 - look @ k.M[:3, 2] / np.linalg.norm(k.M[:3, 2]))
         pick = self.kfs[-10:] + sorted(self.kfs[:-10], key=rank)[:14]
-        inv = np.linalg.inv(kf.M)
+        inv = np.linalg.inv(kf.M); pairs = []
         zmin = cv2.erode(np.where(good, z, 0).astype(np.float32), np.ones((5, 5), np.uint8))
         for k in pick:
             if not len(k.shown): continue
@@ -498,8 +547,10 @@ class Engine:
             x = np.floor(p[:, 0] / zz * fm + w / 2); y = np.floor(p[:, 1] / zz * fm + h / 2)
             ins = (x >= 0) & (y >= 0) & (x < w) & (y < h); i, zz = i[ins], zz[ins]; x, y = x[ins].astype(int), y[ins].astype(int)
             zn = z[y, x]
-            fine = k.foot[i] * (scale_of(k.M) / s) * fm / zz < 2.2  # coarse old points may be refined when seen up close
+            fine = k.foot[i] * (scale_of(k.M) / s) < 1.8 * coarse[y, x]     # a clearly better view replaces old points
             close = abs(zz - zn) < .09 * zn
+            m = close & (zn > 0)
+            if m.sum() > 200: j = i[m][:4000]; pairs.append((k.colors[j].astype(np.float32), rgb[y[m], x[m]][:4000], np.log(np.linalg.norm(k.world()[j] - k.M[:3, 3], axis=1) / np.linalg.norm(k.world()[j] - c, axis=1))))
             same = close & fine; cover[y[same], x[same]] = 1
             # the same surface, first seen from afar: the closer look replaces it
             old = i[(abs(zz - zn) < .16 * zn) & ~fine & good[y, x]]
@@ -508,7 +559,19 @@ class Engine:
                 hit = i[(zz < .8 * zmin[y, x]) & sure[y, x]]
                 if len(hit):
                     k.votes[hit] += 1; self._retire(k, hit[k.votes[hit] >= 2])
-        return cv2.dilate(cover, np.ones((3, 3), np.uint8)) > 0
+        # phones change exposure and white balance all the time: match the colours of the surface both views share
+        if pairs:
+            a, b, far = (np.concatenate(p) for p in zip(*pairs)); v = (a.min(1) > 12) & (b.min(1) > 12) & (a.max(1) < 245) & (b.max(1) < 245)
+            if v.sum() > 500:
+                # things also look brighter from closer by; only the difference that has nothing to do with distance is the camera's
+                q = np.log(a[v] / b[v]); X = np.stack([np.ones(v.sum()), np.clip(far[v], -1, 1)], 1); w = np.ones(len(q))
+                for _ in range(4):
+                    g = np.linalg.solve((X * w[:, None]).T @ X + np.diag([1e-3, .004 * len(q)]), (X * w[:, None]).T @ q); w = 1 / (1 + (np.abs(q - X @ g).mean(1) / .08) ** 2)
+                # steps too small to see are left alone and forgotten slowly: added up over a long walk they would dim everything
+                prev = [k for k in self.kfs[-3:] if k is not kf]; was = np.log(prev[-1].gain) if prev else np.zeros(3); step = g[0] - was; m = abs(step.mean())
+                kf.gain = np.exp(np.clip(was * .96 + step * np.clip((m - .02) / .03, 0, 1), -.6, .6)).astype(np.float32)
+        # close pinholes, then leave a thin overlap so seams do not show
+        return cv2.erode(cv2.dilate(cover, np.ones((3, 3), np.uint8)), np.ones((5, 5), np.uint8)) > 0
 
     def _retire(self, k, idx):
         if not len(idx): return

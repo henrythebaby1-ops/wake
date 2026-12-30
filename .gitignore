@@ -8,3 +8,6 @@ __pycache__/
 /site/
 /walk/
 *.bin
+!wake/words.npz
+/dist/
+/build/

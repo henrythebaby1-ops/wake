@@ -8,6 +8,9 @@
 <link rel="icon" href="web/logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="web/icons/apple.png">
 <link rel="manifest" href="web/app.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="web/viewer.css">
 <canvas id="view" tabindex="0" role="application" aria-label="3D world" aria-describedby="keys"></canvas>
 
@@ -17,8 +20,11 @@
 </header>
 
 <nav class="top" aria-label="App">
+  <button id="home" hidden>Home</button>
   <button id="install" hidden>Install</button>
+  <button id="mapButton">Map</button>
   <button id="connect">Connect phone</button>
+  <button id="fullscreen" aria-label="Full screen" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
   <button id="more" aria-expanded="false" aria-controls="panel">Details</button>
 </nav>
 
@@ -32,7 +38,12 @@
     <label class="row"><span>Remove things that moved away</span><input type="checkbox" id="carve" checked></label>
     <label class="row"><span>See in from outside</span><input type="checkbox" id="cutaway" checked></label>
     <label class="row"><span>Point size</span><input type="range" id="size" min="0.6" max="2.2" step="0.05" value="1.1"></label>
-    <div class="pair"><button id="save">Save as PLY</button><button id="reset">Start over</button></div>
+    <div class="pair"><button id="keep">Save world</button><button id="unpack">Open world</button><button id="save">Export PLY</button><button id="reset">Start over</button></div>
+    <input type="file" id="pack" accept=".wake" hidden>
+  </section>
+  <section id="more-programs" hidden>
+    <h2>Half Awake</h2>
+    <p class="keys">Look around real streets, or turn with your phone to make a view. <a href="half">Open Half Awake</a></p>
   </section>
   <section>
     <h2>Performance</h2>
@@ -40,11 +51,13 @@
   </section>
   <section>
     <h2>Controls</h2>
-    <p class="keys" id="keys">Drag or use the arrow keys to look around. Scroll or press <kbd>+</kbd><kbd>-</kbd> to zoom, right-drag to slide. <kbd>1</kbd> to <kbd>4</kbd> pick a viewpoint. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd><kbd>E</kbd> go down and up, <kbd>B</kbd> looks behind. Double-click a surface to orbit it.</p>
+    <p class="keys" id="keys">Drag or use the arrow keys to look around. Scroll or press <kbd>+</kbd><kbd>-</kbd> to zoom, right-drag to slide. <kbd>1</kbd> to <kbd>4</kbd> pick a viewpoint. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd><kbd>E</kbd> go down and up, <kbd>B</kbd> looks behind, <kbd>F</kbd> fills the screen. Double-click a surface to orbit it.</p>
   </section>
 </aside>
 
 <figure id="live" hidden><canvas id="video" width="480" height="360" aria-label="Live camera picture"></canvas></figure>
+
+<p id="way" role="status" hidden></p>
 
 <div class="dock">
   <div id="modes" role="radiogroup" aria-label="Viewpoint">
@@ -54,6 +67,7 @@
     <button role="radio" data-mode="free" aria-checked="false">Free</button>
   </div>
   <button id="behind" aria-pressed="false">Look behind</button>
+  <button id="gps" aria-pressed="false">GPS</button>
 </div>
 
 <dialog id="pair" aria-labelledby="pairTitle">
@@ -66,11 +80,39 @@
       <li>The phone will warn that the connection isn’t private, because your Mac signs it itself. Choose <b>Show Details</b>, then <b>visit this website</b>. On Android it’s <b>Advanced</b>, then <b>Proceed</b>.</li>
       <li>Tap <b>Start</b> and walk.</li>
     </ol>
-    <button id="later">Not now</button>
+    <div class="pair"><button id="film">Use a video instead</button><button id="later">Not now</button></div>
+    <input type="file" id="file" accept="video/*" hidden>
+  </div>
+</dialog>
+<dialog id="start" aria-labelledby="startTitle">
+  <img src="web/logo.svg" alt="" width="56" height="56">
+  <h2 id="startTitle">Walk around. Your world appears in 3D.</h2>
+  <p>Your phone films, your computer builds. Free, with nothing to install.</p>
+  <div class="ways">
+    <button data-as="computer"><b>I’m on a computer</b><span>Build the 3D world here, live. The first time downloads about 250 MB.</span></button>
+    <button data-as="phone"><b>I’m on a phone</b><span>Use this phone as the camera for your computer.</span></button>
+    <button data-as="test"><b>Test mode</b><span>Watch a recorded walk get built. No phone needed.</span></button>
+  </div>
+  <p id="sorry" role="alert" hidden></p>
+  <p class="fine">Pictures go from your phone to your computer and are never uploaded to a server. PeerJS’s free service only introduces the two devices. 3D model: DuneMASt3R by Naver, <a href="model/NOTICE.txt">non-commercial use only</a>.</p>
+</dialog>
+<dialog id="map" aria-labelledby="mapTitle">
+  <div class="sheet"><canvas id="plan" role="img" aria-label="Floor plan of the mapped place"></canvas></div>
+  <div class="side">
+    <h2 id="mapTitle">Where to?</h2>
+    <p id="tapHint">Pick a place, or tap anywhere on the map.</p>
+    <form id="spot" hidden>
+      <label for="placeName">Name this spot</label>
+      <input id="placeName" type="text" maxlength="24" autocomplete="off" placeholder="Kitchen">
+      <div class="pair"><button type="submit">Save place</button><button type="button" id="goPin" class="main">Go here</button></div>
+    </form>
+    <ul id="places"></ul>
+    <div class="pair last"><button id="savePlan">Save map</button><button id="closeMap">Close</button></div>
   </div>
 </dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
+<script src="web/full.js"></script>
 <script type="importmap">{"imports":{"three":"./web/vendor/three.module.min.js"}}</script>
 <script type="module" src="web/viewer.js"></script>
 </html>

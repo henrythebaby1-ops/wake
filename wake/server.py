@@ -9,6 +9,7 @@ import datetime
 import io
 import ipaddress
 import json
+import os
 import secrets
 import socket
 import ssl
@@ -22,37 +23,23 @@ import numpy as np
 from aiohttp import WSMsgType, web
 
 from .engine import Engine
+from .gallery import Gallery
+from .wire import chunk_message, messages, pack
 from .model import CACHE, MODELS
 
 WEB = Path(__file__).parent / "web"
 NOCACHE = {"Cache-Control": "no-store"}
 
 
-def pack(header, *payload):
-    h = json.dumps(header).encode(); h += b" " * (-len(h) % 4)      # keep typed arrays aligned
-    return b"".join([struct.pack("<I", len(h)), h, *payload])
-
-
-def chunk_message(kf, hidden=None):
-    """16 bytes per point: position and radius as normalised uint16, colour as uint8, normal as int8."""
-    p, r = kf.shown, kf.rad; n = len(p)
-    lo = p.min(0) if n else np.zeros(3); size = np.maximum(p.max(0) - lo, 1e-6) if n else np.ones(3)
-    rm = float(r.max()) if n else 1.
-    q = np.empty((n, 4), np.uint16); q[:, :3] = np.round((p - lo) / size * 65535)
-    q[:, 3] = np.maximum(1, np.round(r / rm * 65535))
-    if hidden is not None: q[hidden, 3] = 0
-    c = np.full((n, 4), 255, np.uint8); c[:, :3] = kf.colors
-    d = np.zeros((n, 4), np.int8); d[:, :3] = kf.normals
-    return pack(dict(type="chunk", id=kf.id, n=n, m=kf.M.T.ravel().tolist(), lo=lo.tolist(), size=size.tolist(), rad=rm,
-                     r50=float(np.median(r)) if n else 0), q.tobytes(), c.tobytes(), d.tobytes())
-
-
-def slim(msg, keep=1.):
+def slim(msg, keep=.45):
     """A lighter copy of a message for web demos. Points are stored in random order, so the first part is an even sample."""
     k = struct.unpack_from("<I", msg)[0]; h = json.loads(msg[4:4 + k]); at = 4 + k
     if h["type"] != "chunk": return msg
-    n = h["n"]; m = h["n"] = int(n * keep); h["rad"] /= keep ** .5
-    return pack(h, msg[at:at + m * 8], msg[at + n * 8:at + n * 8 + m * 4], msg[at + n * 12:at + n * 12 + m * 4])
+    import cv2
+    n = h["n"]; im = cv2.imdecode(np.frombuffer(msg, np.uint8, offset=at + n * 16), 1); r = min(1, 720 / max(im.shape[:2]))
+    photo = cv2.imencode(".jpg", cv2.resize(im, None, fx=r, fy=r, interpolation=cv2.INTER_AREA), [1, 72])[1].tobytes(); h["photo"] = len(photo)
+    m = h["n"] = int(n * keep); h["rad"] /= keep ** .5
+    return pack(h, msg[at:at + m * 8], msg[at + n * 8:at + n * 8 + m * 4], msg[at + n * 12:at + n * 12 + m * 4], photo)
 
 
 class Hub:
@@ -71,12 +58,7 @@ class Hub:
             q.put_nowait(msg)
 
     def engine_event(self, kind, p):
-        if kind == "pose": self.send(json.dumps(dict(type="pose", m=np.round(p["m"].T.ravel(), 5).tolist(), f=p["f"], w=p["w"], h=p["h"])))
-        elif kind == "chunk": self.send(chunk_message(p["kf"])); self.send(json.dumps(dict(type="path", add=np.round(p["kf"].M[:3, 3], 4).tolist())))
-        elif kind == "hide": self.send(pack(dict(type="hide", id=p["id"], n=len(p["idx"])), p["idx"].tobytes()))
-        elif kind == "poses":
-            self.send(json.dumps(dict(type="poses", poses=[[i, M.T.ravel().tolist()] for i, M in p["poses"]], path=p["path"], loop=p["loop"])))
-        else: self.send(json.dumps(dict(type=kind, **p)))
+        for m in messages(kind, p): self.send(m)
 
 
 def lan_ip():
@@ -118,7 +100,7 @@ def ply(engine):
 class App:
     def __init__(self, args):
         self.args, self.token = args, secrets.token_urlsafe(9)
-        self.ip = args.host or lan_ip(); self.phone_seen = 0.; self.phone_id = None; self.video_at = self.taped_at = 0.
+        self.ip = args.host or lan_ip(); self.phone_seen = 0.; self.phone_id = None; self.video_at = self.taped_at = 0.; self.guide = (0., None)
 
     @property
     def phone_url(self): return f"https://{self.ip}:{self.args.phone_port}/?k={self.token}"
@@ -132,6 +114,10 @@ class App:
 
     async def viewer(self, req):
         self.local(req); return web.FileResponse(WEB / "viewer.html", headers=NOCACHE)
+
+    async def half(self, req, check):
+        check(req); s = (WEB / "half.html").read_text().replace('<html lang="en">', '<html lang="en" data-gallery>')
+        return web.Response(text=s, content_type="text/html", headers=NOCACHE)
 
     async def qr(self, req):
         self.local(req)
@@ -147,7 +133,7 @@ class App:
 
     async def ws(self, req):
         self.local(req)
-        ws = web.WebSocketResponse(heartbeat=20, compress=False, max_msg_size=1 << 16); await ws.prepare(req)
+        ws = web.WebSocketResponse(heartbeat=20, compress=False, max_msg_size=3 << 20); await ws.prepare(req)
         q = asyncio.Queue()
         await ws.send_str(json.dumps(dict(type="hello", url=self.phone_url, want=self.engine.want, carve=self.engine.carve,
                                           models={k: v["label"] for k, v in MODELS.items()})))
@@ -163,10 +149,13 @@ class App:
         task = asyncio.create_task(pump())
         try:
             async for m in ws:
+                if m.type == WSMsgType.BINARY and m.data[:2] == b"\xff\xd8":      # a video opened in the viewer
+                    self.phone_seen = time.time(); self.ingest(m.data, dict(device="video"))
                 if m.type != WSMsgType.TEXT: continue
                 try: d = json.loads(m.data)
                 except ValueError: continue
-                if d.get("do") == "reset": self.engine.reset()
+                if d.get("do") == "guide": self.guide = (time.time(), d.get("guide"))
+                elif d.get("do") == "reset": self.engine.reset()
                 elif d.get("do") == "model": self.engine.set_model(d.get("key"))
                 elif d.get("do") == "carve": self.engine.carve = bool(d.get("on"))
         finally:
@@ -193,7 +182,7 @@ class App:
         self.phone_id, self.phone_seen = who, now
         self.ingest(body, meta)
         s = self.engine
-        return web.json_response(dict(state=s.state if s.model else "loading", keyframes=len(s.kfs), points=int(s.points)))
+        return web.json_response(dict(state=s.state if s.model else "loading", keyframes=len(s.kfs), points=int(s.points), guide=self.guide[1] if now - self.guide[0] < 2 else None))
 
     def ingest(self, jpg, meta):
         self.engine.submit(jpg, meta)
@@ -208,6 +197,7 @@ class App:
     async def ticker(self):
         while True:
             await asyncio.sleep(.5)
+            if self.args.parent and os.getppid() != self.args.parent: os._exit(0)      # the app that started this is gone
             self.hub.send(json.dumps(dict(type="stats", phone=time.time() - self.phone_seen < 2.5, **self.engine.stats())), light=True)
 
     def play(self, source):
@@ -229,25 +219,25 @@ class App:
                     r = 720 / max(im.shape[:2]); im = cv2.resize(im, None, fx=r, fy=r, interpolation=cv2.INTER_AREA) if r < 1 else im
                     yield cv2.imencode(".jpg", im, [1, 85])[1].tobytes()
             frames = read()
-        t = time.time()
+        t = time.time(); fps *= self.args.speed; notes = src / "meta.json"; metas = json.loads(notes.read_text()) if src.is_dir() and notes.exists() else None
         for i, j in enumerate(frames):
-            time.sleep(max(0, t + i / fps - time.time())); self.phone_seen = time.time(); self.ingest(j, dict(t=i, device="file"))
+            time.sleep(max(0, t + i / fps - time.time())); self.phone_seen = time.time(); self.ingest(j, metas[i] if metas else dict(t=i, device="file"))
         print("Finished playing", src)
         if self.args.record:
             time.sleep(3); rec = self.hub.record; out = Path(self.args.record)
             with open(out, "wb") as f:
                 for ts, m in rec:
-                    b = slim(m) if isinstance(m, bytes) else pack(json.loads(m)); f.write(struct.pack("<II", int((ts - rec[0][0]) * 1000), len(b))); f.write(b)
+                    b = slim(m) if isinstance(m, bytes) else pack(json.loads(m)); f.write(struct.pack("<II", int((ts - rec[0][0]) * 1000 * self.args.speed), len(b))); f.write(b)
             print("Saved", out, f"{out.stat().st_size / 1e6:.1f} MB")
 
     async def run(self):
         self.hub = Hub(asyncio.get_running_loop())
         self.engine = Engine(self.hub.engine_event, self.args.model)
         if self.args.record: self.hub.record = []
-        mac = web.Application()
-        mac.add_routes([web.get("/", self.viewer), web.get("/ws", self.ws), web.get("/qr.svg", self.qr), web.get("/world.ply", self.save), web.static("/web", WEB)])
-        ph = web.Application(client_max_size=3 << 20)
-        ph.add_routes([web.get("/logo.svg", lambda _: web.FileResponse(WEB / "logo.svg")), web.get("/apple.png", lambda _: web.FileResponse(WEB / "icons/apple.png")), web.get("/", self.phone), web.post("/frame", self.frame)])
+        mac = web.Application(client_max_size=24 << 20); gallery = Gallery(self.args.gallery, self.local, self.key)
+        mac.add_routes([web.get("/", self.viewer), web.get("/ws", self.ws), web.get("/qr.svg", self.qr), web.get("/world.ply", self.save), web.static("/web", WEB), web.get("/half", lambda r: self.half(r, self.local)), *gallery.routes(True)])
+        ph = web.Application(client_max_size=24 << 20)
+        ph.add_routes([web.get("/logo.svg", lambda _: web.FileResponse(WEB / "logo.svg")), web.get("/apple.png", lambda _: web.FileResponse(WEB / "icons/apple.png")), web.get("/", self.phone), web.post("/frame", self.frame), web.get("/half", lambda r: self.half(r, self.key)), web.static("/web", WEB), *gallery.routes(False)])
         for app, host, port, tls in ((mac, "127.0.0.1", self.args.port, None), (ph, "0.0.0.0", self.args.phone_port, certificate(self.ip))):
             r = web.AppRunner(app, access_log=None); await r.setup(); await web.TCPSite(r, host, port, ssl_context=tls).start()
         url = f"http://localhost:{self.args.port}"
@@ -261,8 +251,9 @@ def main():
     p = argparse.ArgumentParser(prog="wake", description="Turn your phone's camera into a live 3D world on this Mac.")
     p.add_argument("--model", choices=MODELS, default="small"); p.add_argument("--video", help="play a video file or a folder of .jpg frames instead of a phone")
     p.add_argument("--port", type=int, default=8000); p.add_argument("--phone-port", type=int, default=8443)
+    p.add_argument("--gallery", default=str(Path.home() / "Library/Application Support/Wake/gallery"), help="folder of the shared Half Awake gallery")
     p.add_argument("--host", help="address the phone should use, if the automatic choice is wrong")
-    p.add_argument("--record", help="with --video: save the session for the web demo"); p.add_argument("--no-open", action="store_true")
+    p.add_argument("--record", help="with --video: save the session for the web demo"); p.add_argument("--speed", type=float, default=1., help="with --video: play slower, such as 0.5, on a busy Mac"); p.add_argument("--no-open", action="store_true"); p.add_argument("--parent", type=int, help=argparse.SUPPRESS)
     try: asyncio.run(App(p.parse_args()).run())
     except KeyboardInterrupt: pass
 

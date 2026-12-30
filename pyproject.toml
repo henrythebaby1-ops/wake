@@ -11,7 +11,7 @@ requires-python = ">=3.10"
 dependencies = [
   "mlx>=0.33",
   "mlx-mast3r @ git+https://github.com/Aedelon/mlx-mast3r@7951811a9a43f63fe26e095726f063de7c23fe63",
-  "aiohttp>=3.10", "cryptography>=43", "huggingface-hub>=0.25", "numpy>=2", "opencv-python-headless>=4.10",
+  "aiohttp>=3.10", "cryptography>=43", "huggingface-hub>=0.25", "numpy>=2", "onnxruntime>=1.20", "opencv-python-headless>=4.10",
   "psutil>=6", "qrcode>=8", "safetensors>=0.4", "scipy>=1.14",
 ]
 
@@ -22,4 +22,4 @@ wake = "wake.server:main"
 packages = ["wake"]
 
 [tool.setuptools.package-data]
-wake = ["web/*", "web/vendor/*", "web/icons/*"]
+wake = ["words.npz", "web/*", "web/py/*", "web/vendor/*", "web/icons/*"]

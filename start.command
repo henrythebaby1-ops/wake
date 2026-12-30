@@ -10,4 +10,4 @@ if [ ! -x .venv/bin/wake ]; then
     "$py" -m venv .venv && .venv/bin/pip install -q -e .
   fi || exit 1
 fi
-exec .venv/bin/wake "$@"
+exec caffeinate -dis .venv/bin/wake "$@"     # stay awake while Wake runs

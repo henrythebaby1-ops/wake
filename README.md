@@ -6,11 +6,33 @@
 
 Your phone streams what its camera sees. Your Mac turns it into a 3D world while you walk, and keeps everything you have passed, so you can turn around and look at it from any angle.
 
-Everything runs on the Mac. No video leaves your network.
+**[Open Wake](https://henrythebaby1-ops.github.io/wake/)**: tear the beta ticket, then choose computer, phone or test walk. It is free and there is nothing to install.
 
-[Explore a recorded walk in your browser](https://henrythebaby1-ops.github.io/wake/) (25 MB, a computer-rendered test building).
+This is a beta. Some things are rough.
 
-## Start
+## Three ways to run it
+
+| | You need | Good to know |
+|---|---|---|
+| **Website** | Chrome or Edge on a computer with a recent graphics chip, and any phone | The first visit downloads a 231 MB model. The computer does the 3D work in the browser. |
+| **Mac app** | Apple silicon, macOS 14 or later | [Download Wake.dmg](https://github.com/henrythebaby1-ops/wake/releases/latest/download/Wake.dmg). Quicker updates and larger models than the website. |
+| **From this code** | Apple silicon | `./start.command` |
+
+The Mac app isn't notarized by Apple, so macOS blocks the first opening. Open it once, then go to **System Settings, Privacy & Security** and choose **Open Anyway**.
+
+## Programs
+
+- **Live**: film with the phone, see the world on the computer.
+- **Sleep**: put the phone on something that moves, such as a cart, a robot vacuum or a bike mount, and tap once. The phone's screen goes dark and it maps by itself. It stops after three minutes without movement. Double-tap to wake it.
+- **Half Awake**: look around real streets, zoom from close up to a "tiny planet", and move along the street. **Turn** makes your own round view: turn on the spot and the phone's pictures are joined. **Views** is the shared gallery.
+- **Screen share**: press a button on the computer, type the code on the phone, and see the computer's screen.
+- **Videos**: use a video from the phone's gallery or the computer in place of the live camera.
+
+The viewer also has a **map** you can pin places on, **GPS** with 3D arrows to a pin on both the computer and the phone, and **Save world** and **Open world**. GPS here means guidance inside the mapped place. It doesn't use satellites, and its distances are estimates.
+
+`./stay-awake.command` keeps a Mac awake for three hours.
+
+## Start from the code
 
 You need a Mac with Apple silicon (built and measured on an M1 with 16 GB), and a phone on the same Wi-Fi.
 
@@ -39,9 +61,9 @@ To try it without a phone: `./start.command --video some-walk.mov`
 
 Drag to look, scroll to zoom, right-drag to slide, `W A S D` to move, `Q` `E` for down and up, `B` to look behind. **Details** has the model choice, point size, and saving the world as a PLY file.
 
-## Install it as an app
+## Install the web app
 
-In Chrome or Edge, press **Install** in the viewer. In Safari, choose **File, Add to Dock**. Wake then opens in its own window. Start `./start.command` first, because the Mac still does the work. The web demo installs the same way, and also plays offline once it has been watched to the end.
+In Chrome or Edge, press **Install** in the viewer. In Safari, choose **File, Add to Dock**; on an iPhone, **Share, Add to Home Screen**. The installed app fills the screen with your first click. Press `Esc` or the full screen button to leave, `F` to switch. iPhones don't let web pages go full screen, but an app on the Home Screen opens without the browser's bars.
 
 Everything can be done from the keyboard: `Tab` to move between controls, arrow keys to look around, `+` and `-` to zoom, `1` to `4` for the viewpoints, `Esc` to close Details. Wake follows your system's reduced motion, contrast and transparency settings.
 
@@ -58,15 +80,16 @@ Measured on an M1 with 16 GB. "Update" is one new view: encode plus decode, on i
 
 StreamVGGT's memory is the reason it is not in the app: it grows with every frame. Base and full see fewer views per second, so they lose track more easily. Walk more slowly with them.
 
-With the small model on a rendered 46 m loop, where the true path is known:
+**Fast** and **Base HD** are the small and base models at a lower and a higher picture size. The table's accuracy numbers come from an earlier test scene.
 
-- tracking was never lost, and the finished path was off by 21 cm on average (RMS)
-- the median surface point was 20 cm from the true wall or floor, and one in ten was over 60 cm off
-- before the loop closes, drift reaches a few metres; recognising the starting point pulls it straight
-- the first part of the room appeared about 0.4 s after the video started
-- the view ran at 60 fps while mapping. New geometry arrives about 1 to 3 times a second.
+With the small model on a rendered 46 m walk through a gallery corridor, where the true path is known:
 
-These numbers come from rendered video with even light and textured walls. Blank walls, mirrors, glass, darkness and fast turns are harder. Sizes are estimates, not measurements.
+- tracking was never lost, and the finished path was off by 10 cm on average (RMS)
+- the median surface point was 4.6 cm from the true surface, and one in ten was over 11 cm off
+- in a harder scene with fewer clear features, the same numbers were roughly 20 to 60 cm for the path and 17 to 20 cm for surfaces
+- the view ran at 60 fps while mapping. New geometry arrives about 1 to 3 times a second, and on the website about every 0.7 s.
+
+These numbers come from rendered video with even light and textured walls. Blank walls, mirrors, glass, darkness and fast turns are harder, and tracking can get lost there. Point the phone back at something it has already seen. Sizes are estimates, not measurements.
 
 Run them yourself:
 
@@ -84,6 +107,24 @@ Run them yourself:
 - `wake/server.py` serves the viewer to this Mac only, and the camera page to the phone behind a random key.
 - `wake/web/` is the viewer and the camera page. Points are drawn as small discs lying on their surface.
 
+- `wake/web/nn.js` runs the same network in the browser with WebGPU, and `worker.js` runs the same engine with Pyodide.
+- `wake/web/pano.js` draws and joins the round views. `wake/gallery.py` is the gallery and its picture check.
+- `mac/build.sh` makes the Mac app and the DMG.
+
+## What leaves your devices
+
+- **Website:** the phone's video goes to your computer over an encrypted direct connection. A public [PeerJS](https://peerjs.com) server introduces the two devices and sees their network addresses, not the video. Screen share works the same way.
+- **Mac app and local server:** the video stays on your Wi-Fi.
+- **Half Awake:** place names you search go to OpenStreetMap's Nominatim, and the pictures come from [Panoramax](https://panoramax.fr). Coverage is best in France, Belgium and the Netherlands.
+
+## The gallery
+
+The gallery runs on your own Mac, for the people you give the link to. There is no public one yet. Every picture is checked on the Mac by two small AI models before anything is saved. A picture that fails the check for nudity, gore, weapons or hate symbols is never written to disk. If the check can't run, nothing is accepted. Reported pictures are hidden at once.
+
+The check makes mistakes in both directions, so look at what people share before opening a gallery to strangers.
+
 ## Licences
 
-The model weights download from their authors and are not in this repository. They are **CC BY-NC-SA 4.0: non-commercial use only**. [MASt3R](https://github.com/naver/mast3r) and [DUNE](https://github.com/naver/dune) are by Naver Labs Europe, mlx-mast3r is Apache-2.0, and three.js is MIT.
+The model weights download from their authors and are not in this repository. The models are **CC BY-NC-SA 4.0: non-commercial use only**. [MASt3R](https://github.com/naver/mast3r) and [DUNE](https://github.com/naver/dune) are by Naver Labs Europe, mlx-mast3r is Apache-2.0. three.js, PeerJS and CLIP are MIT, and the picture check's other model, [vit-base-nsfw-detector](https://huggingface.co/AdamCodd/vit-base-nsfw-detector), is Apache-2.0. Street pictures belong to their Panoramax contributors, who are named in the viewer.
+
+The website serves browser versions of the small and base models under the same non-commercial licence.

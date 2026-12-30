@@ -1,0 +1,34 @@
+"""Messages from the engine to a viewer: JSON, or a small binary header plus typed arrays."""
+import json
+import struct
+
+import numpy as np
+
+
+def pack(header, *payload):
+    h = json.dumps(header).encode(); h += b" " * (-len(h) % 4)      # keep typed arrays aligned
+    return b"".join([struct.pack("<I", len(h)), h, *payload])
+
+
+def chunk_message(kf, hidden=None):
+    """16 bytes per point (position and radius as normalised uint16, colour as uint8, normal as int8), then the photo."""
+    p, r = kf.shown, kf.rad; n = len(p)
+    lo = p.min(0) if n else np.zeros(3); size = np.maximum(p.max(0) - lo, 1e-6) if n else np.ones(3)
+    rm = float(r.max()) if n else 1.
+    q = np.empty((n, 4), np.uint16); q[:, :3] = np.round((p - lo) / size * 65535)
+    q[:, 3] = np.maximum(1, np.round(r / rm * 65535))
+    if hidden is not None: q[hidden, 3] = 0
+    c = np.full((n, 4), 255, np.uint8); c[:, :3] = kf.colors
+    d = np.zeros((n, 4), np.int8); d[:, :3] = kf.normals
+    f, (w, h), photo = kf.f, kf.wh, kf.jpg.tobytes()               # the photo is projected back onto the points
+    return pack(dict(type="chunk", id=kf.id, n=n, lens=[f / w, f / h], photo=len(photo), gain=[round(float(g), 3) for g in kf.gain], m=kf.M.T.ravel().tolist(), lo=lo.tolist(), size=size.tolist(), rad=rm,
+                     r50=float(np.median(r)) if n else 0), q.tobytes(), c.tobytes(), d.tobytes(), photo)
+
+
+def messages(kind, p):
+    """The messages (str or bytes) that describe one engine event."""
+    if kind == "pose": return [json.dumps(dict(type="pose", m=np.round(p["m"].T.ravel(), 5).tolist(), f=p["f"], w=p["w"], h=p["h"]))]
+    if kind == "chunk": return [chunk_message(p["kf"]), json.dumps(dict(type="path", add=np.round(p["kf"].M[:3, 3], 4).tolist()))]
+    if kind == "hide": return [pack(dict(type="hide", id=p["id"], n=len(p["idx"])), p["idx"].tobytes())]
+    if kind == "poses": return [json.dumps(dict(type="poses", poses=[[i, M.T.ravel().tolist()] for i, M in p["poses"]], path=p["path"], loop=p["loop"]))]
+    return [json.dumps(dict(type=kind, **p))]
