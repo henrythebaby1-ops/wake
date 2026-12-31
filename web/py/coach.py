@@ -18,6 +18,7 @@ try:
 except ImportError: NAMES, SKIP = None, set()   # the website has no naming model
 
 RING = 24                                   # directions around the phone
+SIDES = 12                                  # sides of one object, for Coma
 CELL = .2                                   # floor plan cell in metres
 
 
@@ -30,11 +31,11 @@ def side(az):
 
 
 class Coach:
-    def __init__(self, engine): self.e = engine; self.clear()
+    def __init__(self, engine): self.e = engine; self.coma = False; self.clear()
 
     def clear(self):
         self.poses, self.spins = deque(maxlen=90), deque(maxlen=90); self.light = 128.; self.plan = None; self.gaps = []; self.ring = [0] * RING; self.at = 0.; self.count = -1; self.map = None; self.sent = self.edition = 0
-        self.told, self.now, self.since, self.still, self.pace = {}, None, 0., time.time(), 0.; self.metre = self.level = None; self.up = False; self.quiet = 0.; self.held = []; self.known, self.target, self.aimed, self.rush, self.held_q, self.found = [], None, None, 0., None, 0.
+        self.told, self.now, self.since, self.still, self.pace = {}, None, 0., time.time(), 0.; self.metre = self.level = None; self.up = False; self.quiet = 0.; self.held = []; self.lock, self.maybe, self.seen_at = None, None, None; self.known, self.target, self.aimed, self.rush, self.held_q, self.found = [], None, None, 0., None, 0.
 
     # ---------------------------------------------------------------- every video frame
     def frame(self, fr, pose=None):
@@ -165,6 +166,62 @@ class Coach:
         part = "back" if abs(t) > 3 else "right side" if x @ right > 0 else "left side"
         return ("side", f"Scan the {part} of {'the ' + o['name'] if o['name'] else 'this object'}"), np.array([q[0], o["p"][1], q[1]])
 
+    # ---------------------------------------------------------------- Coma: one object, from every side
+    def focus(self, on):
+        self.coma = bool(on); self.lock = self.maybe = self.seen_at = None
+
+    def _hold(self, now):
+        """Settle on the object in the middle of the picture. It is remembered relative to a keyframe, so it moves along when the map is corrected."""
+        k = self.e.ref
+        if k is None or k is self.seen_at: return
+        self.seen_at = k; a = self._aim(k)
+        if self.lock is None:
+            if a is None:                                             # it does not stand out, for instance on a table: take whatever is in the middle
+                P, ok = k.pts[4::9, 4::9], k.ok[4::9, 4::9]; h, w = ok.shape; s = np.s_[h * 2 // 5:h * 3 // 5 + 1, w * 2 // 5:w * 3 // 5 + 1]; q = P[s][ok[s]]
+                if len(q) < 4: return
+                q = q[q[:, 2] <= np.percentile(q[:, 2], 50)]; r = .16 * float(np.median(q[:, 2])); m = np.median(q, 0) + [0, 0, r]; a = dict(p=k.M[:3, :3] @ m + k.M[:3, 3], r=r * float(np.cbrt(np.linalg.det(k.M[:3, :3]))), weak=True)
+            b = self.maybe; self.maybe = dict(a, n=1)
+            if b is not None and np.linalg.norm(a["p"] - b["p"]) < 1.6 * max(a["r"], b["r"]):
+                self.maybe["n"] = b["n"] + 1; self.maybe.update(p=(a["p"] + b["p"]) / 2, r=(a["r"] + b["r"]) / 2)
+                if self.maybe["n"] >= (3 if a.get("weak") else 2): self.lock = dict(k=k, q=np.linalg.inv(k.M) @ [*self.maybe["p"], 1.], r=self.maybe["r"], name="", sure=0., tries=0)
+        elif a is not None:
+            p = self._where()
+            if np.linalg.norm(a["p"] - p) < 1.2 * max(a["r"], self.lock["r"]): self.lock.update(k=k, q=np.linalg.inv(k.M) @ [*(.8 * p + .2 * a["p"]), 1.], r=.8 * self.lock["r"] + .2 * a["r"]); self.lock["box"] = a["box"]; self._label(self.lock, k)
+
+    def _where(self): return (self.lock["k"].M @ self.lock["q"])[:3]
+
+    def thing(self):
+        """What has been filmed of the object: a string of sides, where the phone stands, and whether it was seen from above."""
+        if not self.coma: return None
+        self._hold(time.time())
+        if self.lock is None: return dict(sides="0" * SIDES, got=0, top=False, done=False)
+        p, r = self._where(), self.lock["r"]
+        with self.e.lock: M = np.array([k.M for k in self.e.kfs])
+        got = np.zeros(SIDES, int); top = False; here = None
+        if len(M):
+            v = M[:, :3, 3] - p; d = np.linalg.norm(v, axis=1); look = M[:, :3, 2] / np.linalg.norm(M[:, :3, 2], axis=1)[:, None]; see = (d > 1e-6) & (d < 14 * r) & (-(v * look).sum(1) > .84 * d)
+            flat = np.hypot(v[:, 0], v[:, 2]); high = np.degrees(np.arctan2(v[:, 1], flat)); a = np.floor(np.arctan2(v[:, 2], v[:, 0]) / (2 * np.pi) * SIDES).astype(int) % SIDES
+            got[a[see & (high < 70)]] = 1; top = bool((see & (high > 38)).any())
+        if self.poses: c = self.poses[-1][1][:3, 3] - p; here = round(float(np.arctan2(c[2], c[0]) / (2 * np.pi) * SIDES) % SIDES, 2)
+        return dict(sides="".join(map(str, got)), got=int(got.sum()), top=top, done=bool(got.sum() >= SIDES - 1 and top), here=here, p=[round(float(x), 4) for x in p], r=round(float(r), 4), name=self.lock["name"])
+
+    def _object(self, now):
+        """What to do next to film the whole object."""
+        self._hold(now)
+        if self.lock is None: return ("aim", "Put the object in the middle and step sideways"), None
+        o = self.thing(); p, r = np.array(o["p"]), o["r"]; M = self.poses[-1][1] if self.poses else None; it = "the " + o["name"] if o["name"] else "it"
+        if M is None: return ("aim", "Hold the object in the middle"), p
+        d = p - M[:3, 3]; far = float(np.linalg.norm(d))
+        if d @ M[:3, 2] / max(far * np.linalg.norm(M[:3, 2]), 1e-9) < .84: return ("aim", f"Point back at {it if o['name'] else 'the object'}"), p
+        if far > 9 * r: return ("near", "Go closer"), p
+        if o["done"]: return ("done", "Got every side. Make the model on your computer"), None
+        if o["got"] >= SIDES - 1: return ("top", f"Now film {it} from above"), p
+        n = np.array([int(c) for c in o["sides"]]); step = [next((i for i in range(1, SIDES) if not n[int(o["here"] + s * i) % SIDES]), SIDES) for s in (1, -1)]
+        t = 1 if step[0] <= step[1] else -1; a = (o["here"] + t) * 2 * np.pi / SIDES; x = np.array([np.cos(a), np.sin(a)]) * np.hypot(d[0], d[2]) + p[[0, 2]] - M[[0, 2], 3]; right = np.array([-d[2], d[0]])
+        w = "right" if x @ right > 0 else "left"
+        if min(step) > 1 and min(step) < SIDES // 2: return ("round", f"Keep walking to the {w}, looking at {it}"), None
+        return ("round", f"Walk around {it} to the {w}"), None
+
     def _draw(self, kfs, c, hue, h, ij, solid, ground, lo, g, W, H):
         """The scan from above in its own colours, for the corner of the phone's screen."""
         i = (h > -.3) & (h < 1.9); w = np.exp(2.5 * h[i])[:, None].astype(np.float32); im = np.zeros((H, W, 4), np.float32); np.add.at(im, (ij[i, 1], ij[i, 0]), np.concatenate([hue[i] * w, w], 1))
@@ -206,6 +263,7 @@ class Coach:
         elif self.light < 32: say = ("dark", "Too dark. Turn on a light")
         elif self.pace > 1 and now - self.rush > .6: say = ("fast", "Turn slower" if fast[0] >= fast[1] else "Walk slower")
         elif len(e.kfs) < 3: say = ("start", "Take a step sideways to begin")
+        elif self.coma: say, way = self._object(now)
         elif share > .55: say = ("blind", "I can’t read this. Show an edge or some detail")
         else:
             g = self._around(now) or self._gap(now)
@@ -217,7 +275,7 @@ class Coach:
         if self.now is None or say[0] == self.now[0] or self.now[0] in ("lost", "dark") or now - self.since > 2.4 or say[0] in ("lost", "fast", "dark"):
             if self.now is None or say[0] != self.now[0]: self.since = now
             self.now = (*say, way)
-        k, text, way = self.now; out = dict(kind=k, text=text, pace=round(float(min(self.pace, 2)), 2), blind=blind if k in ("spots", "blind") else [], left=self.missing())
+        k, text, way = self.now; out = dict(kind=k, text=text, pace=round(float(min(self.pace, 2)), 2), blind=blind if k in ("spots", "blind") else [], left=self.missing(), coma=self.thing())
         if self.poses:
             M = self.poses[-1][1]; out["net"] = net if e.state == "tracking" else None; out["at"] = [round(float(M[0, 3]), 3), round(float(M[2, 3]), 3)]
             if self.map and self.map["n"] != self.sent: out["map"] = self.map; self.sent = self.map["n"]

@@ -43,7 +43,7 @@ class View:
 
 
 class Grid:
-    def __init__(self, views, detail=2.4, most=45000):
+    def __init__(self, views, detail=2.4, most=45000, ball=None):
         near = np.concatenate([v.z[::6, ::6][v.z[::6, ::6] > 0] for v in views]); self.typical = float(np.median(near)); self.far = 3.2 * self.typical
         self.v = detail * self.typical / float(np.median([v.f for v in views]))
         while True:                                                 # a coarser grid for very large places
@@ -53,6 +53,7 @@ class Grid:
                 ray = np.stack([(x + .5 - v.w / 2) / v.f, (y + .5 - v.h / 2) / v.f, np.ones(len(x))], -1).astype(np.float32)
                 for d in (-self.trunc, 0, self.trunc): keys.append(np.unique(key(np.floor((ray * (z + d)[:, None] @ v.R.T.astype(np.float32) + v.c.astype(np.float32)) / (self.v * N)).astype(np.int32))))
             self.keys = np.unique(np.concatenate(keys))
+            if ball: self.keys = self.keys[np.linalg.norm((unkey(self.keys) + .5) * self.v * N - ball[0], axis=1) < ball[1] + self.v * N]
             if len(self.keys) <= most: break
             self.v *= max(1.12, (len(self.keys) / most) ** .5)
         self.blocks = unkey(self.keys); self.d = np.zeros((len(self.keys), N ** 3), np.float32); self.wt = np.zeros_like(self.d)
@@ -279,6 +280,34 @@ def ground(V, nv, tint, typical, step):
     vy, vx = np.nonzero(c); at[vy, vx] = np.arange(len(vy)); o = out[np.minimum(vy, H - 1), np.minimum(vx, W - 1)]
     P = np.c_[lo[0] + vx * s, o[:, 0] - .6 * step, lo[1] + vy * s]; a, b, c_, d = at[yy, xx], at[yy, xx + 1], at[yy + 1, xx], at[yy + 1, xx + 1]
     return P.astype(np.float32), np.clip(o[:, 1:], 0, 255).astype(np.uint8), np.r_[np.c_[a, c_, b], np.c_[b, c_, d]].astype(np.uint32)
+
+
+def solid(kfs, p, r):
+    """Coma: only what is within r of p, twice as fine. A generator; returns position, normal and
+    colour of its surface, nine numbers a point, and spots of air that the camera looked straight through."""
+    none = (np.zeros((0, 9), np.float32), np.zeros((0, 3), np.float32)); views = [View(k) for k in kfs]; views = [v for v in views if (v.z > 0).any() and np.linalg.norm(v.c - p) < 12 * r and ((v.local(p[None])[0, 2]) > 0)]
+    if not views: return none
+    g = Grid(views, 1.3 if GPU else 1.7, 30000, (p, r))
+    if not len(g.keys): return none
+    for i, v in enumerate(views): g.add(v); yield .6 * (i + 1) / len(views)
+    g.close(); V, F = g.mesh()
+    if len(F) < 100: return none
+    V, F, a, b, deg = tidy(V, F, 60); n = len(V); yield .7
+    nrm = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]); nv = np.stack([np.bincount(F.ravel(), np.repeat(nrm[:, x], 3), n) for x in range(3)], 1); nv /= np.maximum(np.linalg.norm(nv, axis=1, keepdims=True), 1e-12)
+    hue, tw = np.zeros((n, 3)), np.zeros(n)
+    for i, v in enumerate(views):                                  # colour: the photos that look at it straightest count most
+        q = v.local(V); x, y = v.pixels(q); m = np.flatnonzero((q[:, 2] > 1e-3) & (x > 2) & (y > 2) & (x < v.w - 2) & (y < v.h - 2)); xi, yi = x[m].astype(int), y[m].astype(int); d = v.z[yi, xi]; to = v.c - V[m]; cos = (nv[m] * to).sum(1) / np.maximum(np.linalg.norm(to, axis=1), 1e-9)
+        o = (d > 0) & (abs(d - q[m, 2]) < .04 * q[m, 2] + 1.5 * g.v) & (cos > .15); m, xi, yi, w = m[o], xi[o], yi[o], cos[o] ** 4
+        im = cv2.resize(cv2.imdecode(np.asarray(v.k.jpg), 1), (v.w, v.h), interpolation=cv2.INTER_AREA)[yi, xi, ::-1] * np.asarray(v.k.gain, np.float32); hue[m] += im * w[:, None]; tw[m] += w; yield .7 + .3 * (i + 1) / len(views)
+    hue = spread((hue / np.maximum(tw, 1e-9)[:, None]).astype(np.float32), tw > 0, a, b, n, 6); near = np.linalg.norm(V - p, axis=1) < r
+
+    def through(q_, gap):                                          # how many photos look past a spot, and how many see something there
+        past, hit = np.zeros(len(q_), np.int32), np.zeros(len(q_), np.int32)
+        for v in views:
+            q = v.local(q_); x, y = v.pixels(q); m = np.flatnonzero((q[:, 2] > 1e-3) & (x > 1) & (y > 1) & (x < v.w - 1) & (y < v.h - 1)); d = v.z[y[m].astype(int), x[m].astype(int)]; ok = d > 0; past[m] += ok & (d > q[m, 2] + gap); hit[m] += ok & (abs(d - q[m, 2]) <= gap)
+        return past, hit
+    past, hit = through(V, .14 * r / 2.6); near &= past <= 1.5 * hit + 1; t = np.linspace(-r, r, 56, dtype=np.float32); L = np.stack(np.meshgrid(t, t, t, indexing="ij"), -1).reshape(-1, 3); L = L[np.linalg.norm(L, axis=1) < r] + p; past, hit = through(L, .1 * r / 2.6)
+    return np.c_[V, nv, np.clip(hue, 0, 255)][near].astype(np.float32), L[(past >= 3) & (past > 2 * hit)].astype(np.float32)
 
 
 def finish(kfs, depths=None, detail=2.4, most=45000):

@@ -42,6 +42,7 @@ def messages(kind, p):
     if kind == "pose": return [json.dumps(dict(type="pose", m=np.round(p["m"].T.ravel(), 5).tolist(), f=p["f"], w=p["w"], h=p["h"]))]
     if kind == "chunk": return [chunk_message(p["kf"]), json.dumps(dict(type="path", add=np.round(p["kf"].M[:3, 3], 4).tolist()))]
     if kind == "hide": return [pack(dict(type="hide", id=p["id"], n=len(p["idx"])), p["idx"].tobytes())]
+    if kind == "object": return [pack(dict(type="object", n=len(p["points"]), air=len(p["air"]), p=p["p"], r=p["r"], metre=p["metre"]), p["points"].tobytes(), p["air"].tobytes())]
     if kind == "finished": return finish_messages(p)
     if kind == "poses": return [json.dumps(dict(type="poses", poses=[[i, M.T.ravel().tolist()] for i, M in p["poses"]], path=p["path"], loop=p["loop"]))]
     return [json.dumps(dict(type=kind, **p))]

@@ -62,6 +62,9 @@ def frame(jpg, meta):
 
 def step():
     """One mapping step, or a look for known places when mapping has nothing to do."""
+    global work, urgent
+    if engine.wanted and len(engine.kfs) >= 2: work, urgent = None, True      # someone is waiting for their model: it goes before new pictures
+    if urgent: return polish()
     if engine._map_next(): return True
     try: engine.coach.survey()
     except Exception as e: print("coach", repr(e))
@@ -70,21 +73,21 @@ def step():
     engine._close_loop(*job); return True
 
 
-work, at = None, 0
+work, at, urgent = None, 0, False
 
 
 def polish():
     """The next piece of fusing everything into one surface. A browser gets a slightly coarser one."""
-    global work, at
+    global work, at, urgent
     if work is None:
-        if not engine.due(): return False
+        if not engine.due(): urgent = False; return False
         at = engine.epoch; work = engine.finishing(detail=3.1, most=24000)
     try:
         f = round(next(work), 2)
         if at != engine.epoch: raise StopIteration
-        emit("finishing", dict(f=f))
-    except StopIteration: work = None; emit("finishing", dict(f=None, ok=True))
-    except Exception: work = None; emit("finishing", dict(f=None)); raise
+        emit("finishing", dict(f=f, what=engine.doing))
+    except StopIteration: work, urgent = None, False; emit("finishing", dict(f=None, ok=True))
+    except Exception: work, urgent = None, False; emit("finishing", dict(f=None)); raise
     return True
 
 
@@ -94,6 +97,8 @@ def stats(): return json.dumps(dict(type="stats", **{k: v for k, v in engine.sta
 def command(do, on=None):
     if do == "reset": engine.reset()
     elif do == "finish": engine.asked = True
+    elif do == "coma": engine.coach.focus(on)
+    elif do == "object": engine.wanted = True
     elif do == "carve": engine.carve = bool(on)
     elif do == "model": engine.set_model(on)
 

@@ -84,11 +84,13 @@
 <section id="tools" aria-label="Tools" hidden>
   <div><button id="behind" aria-pressed="false">Look behind</button><small>See what the phone has already passed.</small></div>
   <div><button id="mapButton">Map</button><small>A floor plan. Name places and get arrows to them.</small></div>
+  <div><button id="comaButton" aria-pressed="false">Coma</button><small>Walk around one object with your phone, then download it as a 3D file.</small></div>
   <div><button id="scan" aria-pressed="false">Scan an object</button><small>Click something to turn it into a model you can change.</small></div>
   <div><button id="guess" aria-pressed="false" hidden>Guess missing</button><small>AI paints in what the camera never saw.</small></div>
   <div><button id="polish" aria-pressed="false" hidden>Polish</button><small>Sharpens the view while you hold it still. Difix by NVIDIA, for research and evaluation only.</small></div>
   <div><button id="install" hidden>Install Wake</button><small>Opens in its own window, like an app.</small></div>
 </section>
+<section id="coma" aria-label="Coma" hidden><svg id="comaRing" viewBox="-50 -50 100 100" aria-hidden="true"></svg><div><b>Coma</b><p id="comaSay" role="status"></p><div><button class="main" id="comaMake" disabled>Make the model</button><button id="comaEnd">Stop</button></div></div></section>
 <section id="empty" hidden><h2>Your world will appear here</h2><p>Connect your phone, then walk around with it.</p><div><button class="main" id="emptyConnect">Connect phone</button><button id="emptyFilm">Use a video</button></div></section>
 
 <dialog id="pair" aria-labelledby="pairTitle">
@@ -139,10 +141,13 @@
     <p id="modelGuess"></p>
     <label>Neighbours that follow a point<input type="range" id="modelSpread" min="0" max="6" step="1" value="2"></label>
     <label>Size of the squares<select id="modelGrid"><option value="6">Large</option><option value="12" selected>Medium</option><option value="22">Small</option><option value="34">Very small</option></select></label>
-    <label>How far around to look<input type="range" id="modelReach" min="0.3" max="2.5" step="0.1" value="0.9"></label>
+    <label>How far around to look<input type="range" id="modelReach" min="0.1" max="2.5" step="0.1" value="0.9"></label>
     <label class="row"><span>Straight box</span><input type="checkbox" id="modelBox"></label>
     <label class="row"><span>Scanned colours</span><input type="checkbox" id="modelColour" checked></label>
-    <div class="pair last"><button id="modelUndo" disabled>Undo</button><button id="modelObj">Save OBJ</button><button id="modelStl">Save STL</button><button id="modelDone" class="main">Done</button></div>
+    <label>Real height in cm<input type="number" id="modelHeight" min="0.1" step="any" inputmode="decimal"></label>
+    <label>File type<select id="modelType"></select></label>
+    <button id="modelSave" class="main">Download</button>
+    <div class="pair last"><button id="modelUndo" disabled>Undo</button><button id="modelDone">Close</button></div>
   </div>
 </dialog>
 <i id="cross" aria-hidden="true" hidden></i>

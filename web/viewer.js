@@ -316,6 +316,21 @@ addEventListener('mousemove', e => { if (document.pointerLockElement === canvas 
 // Scan: the grid on every surface, and a click turns the thing under it into a model
 let scanning = false, press = null
 const maker = modeler({ chunks, get unit() { return metre() }, toast: m => toast(m), save })
+// Coma: the phone is walked around one object, then that object becomes a model
+let coma = false, orb = null
+function sleepOn(on) {
+  coma = on; orb = null; send({ do: 'coma', on }); $('coma').hidden = !on; $('comaButton').setAttribute('aria-pressed', on); document.body.classList.toggle('coma', on)
+  if (on) { rounds(null); if (!S.phone && !chunks.size) $('emptyConnect').click() }
+}
+function rounds(o) {
+  orb = o?.p ? o : null; const n = o?.sides.length || 12, at = (a, r) => `${(Math.cos(a) * r).toFixed(1)} ${(Math.sin(a) * r).toFixed(1)}`
+  $('comaRing').innerHTML = Array.from({ length: n }, (_, i) => { const a = (i + .06) * 2 * Math.PI / n, b = (i + .94) * 2 * Math.PI / n; return `<path d="M${at(a, 38)}A38 38 0 0 1 ${at(b, 38)}" class="${o?.sides[i] === '1' ? 'got' : ''}"/>` }).join('') + `<rect x="-11" y="-11" width="22" height="22" rx="4" class="${o?.top ? 'got' : ''}"/>` + (o?.here != null ? `<circle r="6" cx="${Math.cos(o.here * 2 * Math.PI / n) * 38}" cy="${Math.sin(o.here * 2 * Math.PI / n) * 38}"/>` : '')
+  const it = o?.name ? 'the ' + o.name : 'the object', text = !o?.p ? 'Point your phone at an object and step sideways.' : o.done ? 'Every side is filmed. Make the model.' : o.got >= n - 1 ? `Now film ${it} from above.` : `${o.got} of ${n} sides filmed. Walk around ${it}.`
+  if ($('comaSay').textContent !== text) $('comaSay').textContent = text; $('comaMake').disabled = !orb || o.got < 3
+}
+$('comaButton').onclick = () => { $('tools').hidden = true; if (mode === 'test') return toast('Coma needs your phone. Go back to the start and choose computer.'); sleepOn(!coma) }; $('comaEnd').onclick = () => sleepOn(false)
+$('comaMake').onclick = () => { if (!orb || S.finishing) return; S.finishing = .01; S.what = 'object'; status(); send({ do: 'object' }); toast('Making the model. This takes a few seconds.') }
+function carved(d, buf, at) { if (!d.n) return toast('There isn’t enough of it in the scan yet. Film more sides, then try again.'); if (maker.open(V(...d.p), clamp(d.r * 1.9 / (d.metre || metre()), .1, 1.5), new Float32Array(buf.slice(at, at + d.n * 36)), d.metre, new Float32Array(buf.slice(at + d.n * 36, at + d.n * 36 + d.air * 12)))) toast('') }
 $('scan').onclick = () => { scanning = !scanning; $('scan').setAttribute('aria-pressed', scanning); document.body.classList.toggle('scanning', scanning); if (scanning) { document.exitPointerLock?.(); toast(chunks.size ? 'Click an object to turn it into a model you can change.' : 'Connect your phone and film something first.') } }
 canvas.addEventListener('pointerdown', e => { press = [e.clientX, e.clientY] })
 canvas.addEventListener('click', e => { if (!scanning || !press || Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 5) return; const t = strike(e.clientX, e.clientY); if (!t) return toast('Nothing scanned there. Click on an object.'); if (t.y - stroll.ground(t.x, t.z) < .07 * metre()) return toast('That’s the floor. Click on something standing on it.'); toast('Making the model'); setTimeout(() => { maker.open(t) && toast('') }, 30) })
@@ -402,7 +417,7 @@ function status() {
   $('empty').hidden = !!replay && !mode || mode === 'test' || chunks.size > 0 || !!S.fail || seen
   if (replay && mode !== 'computer') return
   const el = $('status'), [c, m] = S.fail ? ['bad', S.fail] : S.get ? ['busy', S.get] : S.loading ? ['busy', 'Loading the model'] : S.off ? ['bad', 'Wake has stopped on this Mac. Start it again.'] : !S.model ? ['busy', 'Starting up'] :
-    S.finishing != null ? ['busy', `${{ get: 'Getting the VGGT model', best: 'Measuring everything again' }[S.what] || 'Making it realistic'}: ${Math.round(S.finishing * 100)}%`] : S.state === 'lost' ? ['bad', 'Lost the way. Point the phone at something already mapped.'] : S.state === 'paused' ? ['', chunks.size ? 'Phone paused. The world is still here.' : 'Phone paused'] : S.state === 'tracking' ? ['on', 'Mapping live'] : ['', 'Waiting for your phone']
+    S.finishing != null ? ['busy', `${{ get: 'Getting the VGGT model', best: 'Measuring everything again', object: 'Making the model' }[S.what] || 'Making it realistic'}: ${Math.round(S.finishing * 100)}%`] : S.state === 'lost' ? ['bad', 'Lost the way. Point the phone at something already mapped.'] : S.state === 'paused' ? ['', chunks.size ? 'Phone paused. The world is still here.' : 'Phone paused'] : S.state === 'tracking' ? ['on', 'Mapping live'] : ['', 'Waiting for your phone']
   if (el.className !== c) el.className = c; const s = el.lastElementChild; if (s.textContent !== m) s.textContent = m
 }
 const num = n => n >= 1e6 ? (n / 1e6).toFixed(2) + ' M' : n >= 1e4 ? Math.round(n / 1e3) + ' k' : String(n)
@@ -506,6 +521,7 @@ function handle(d, buf, at) {
     case 'finishing': S.finishing = d.f; S.what = d.what; status(); if (d.f == null && !d.ok) toast('That did not work. The world is unchanged.'); break
     case 'skin': (parts ||= []); addSkin(d, buf, at); break
     case 'veil': veil(d.id, new Uint8Array(buf.slice(at, at + d.n))); break
+    case 'object': carved(d, buf, at); break
     case 'fill': addFill(d, buf, at); break
     case 'finished': finishEnd(d); drape(); S.finishing = null; status(); break
     case 'sound': deck.sound(new Uint8Array(buf, at)); break
@@ -518,7 +534,7 @@ function handle(d, buf, at) {
     case 'loaded': S.loading = false; S.get = null; got = false; mark(d.model); status(); break
     case 'error': S.loading = false; S.get = null; got = false; toast(d.message); break
     case 'hello': models(d.models, d.want); $('carve').checked = d.carve; $('qr').src = 'qr.svg'; clear(); S = {}; break
-    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, finishing: S.finishing, what: S.what, ...d }; status(); if (d.best) { $('bestrow').hidden = false; $('best').checked = d.best.on; if (!d.best.ready) $('bestnote').textContent = 'VGGT measures everything again when you stop. Takes minutes. First use downloads 3.8 GB.' } if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
+    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, finishing: S.finishing, what: S.what, ...d }; status(); if (coma) { if (d.coma) rounds(d.coma); else send({ do: 'coma', on: true }) } if (d.best) { $('bestrow').hidden = false; $('best').checked = d.best.on; if (!d.best.ready) $('bestnote').textContent = 'VGGT measures everything again when you stop. Takes minutes. First use downloads 3.8 GB.' } if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
   }
 }
 let ws, engine; const send = d => engine ? engine.send(d) : ws?.readyState === 1 && ws.send(JSON.stringify(d))
@@ -587,6 +603,7 @@ async function choose(as) {
   } else { mode = 'test'; $('home').hidden = false; play(replay).then(() => navigator.serviceWorker?.register('sw.js')).catch(() => {}) }
   $('start').close()
 }
+if (new URLSearchParams(location.search).has('coma')) { coma = true; $('coma').hidden = false; rounds(null); $('comaButton').setAttribute('aria-pressed', true) }
 if (!replay) { $('more-programs').hidden = false; dial() }
 else {
   const as = new URLSearchParams(location.search).get('as')
