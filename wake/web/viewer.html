@@ -21,16 +21,12 @@
 
 <nav class="top" aria-label="App">
   <button id="home" hidden>Home</button>
-  <button id="install" hidden>Install</button>
-  <button id="mapButton">Map</button>
-  <button id="scan" aria-pressed="false">Scan</button>
-  <button id="make" onclick="location.href='insomnia'">Make a model</button>
-  <button id="connect">Connect phone</button>
+  <button id="connect" class="main">Connect phone</button>
   <button id="fullscreen" aria-label="Full screen" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
-  <button id="more" aria-expanded="false" aria-controls="panel">Details</button>
+  <button id="more" aria-expanded="false" aria-controls="panel">Settings</button>
 </nav>
 
-<aside id="panel" aria-label="Details" hidden>
+<aside id="panel" aria-label="Settings" hidden>
   <section>
     <h2>Model</h2>
     <div id="models" role="radiogroup" aria-label="Model"></div>
@@ -72,20 +68,28 @@
 </section>
 <div class="dock">
   <div id="modes" role="radiogroup" aria-label="Viewpoint">
-    <button role="radio" data-mode="chase" aria-checked="true">Follow</button>
-    <button role="radio" data-mode="eyes" aria-checked="false">Phone view</button>
-    <button role="radio" data-mode="top" aria-checked="false">Above</button>
-    <button role="radio" data-mode="free" aria-checked="false">Free</button>
-    <button role="radio" data-mode="walk" aria-checked="false">Walk</button>
+    <button role="radio" data-mode="chase" title="Stay behind the phone as it moves" aria-checked="true">Follow</button>
+    <button role="radio" data-mode="eyes" title="See what the phone sees" aria-checked="false">Phone view</button>
+    <button role="radio" data-mode="top" title="Look down from above" aria-checked="false">Above</button>
+    <button role="radio" data-mode="free" title="Move the view yourself" aria-checked="false">Free</button>
+    <button role="radio" data-mode="walk" title="Walk through it like a game, with W A S D" aria-checked="false">Walk</button>
   </div>
-  <button id="behind" aria-pressed="false">Look behind</button>
   <button id="finish" aria-pressed="false" hidden>Realistic</button>
-  <button id="guess" aria-pressed="false" title="AI paints in what the camera never saw" hidden>Guess missing</button>
-  <button id="polish" aria-pressed="false" title="Sharpens the view while you hold it still. Uses Difix by NVIDIA, for research and evaluation only" hidden>Polish</button>
   <button id="gps" aria-pressed="false">GPS</button>
   <button id="sound" aria-pressed="false">Sound</button>
   <button id="replay" aria-pressed="false">Replay</button>
+  <button id="toolsButton" aria-expanded="false" aria-controls="tools">Tools</button>
 </div>
+<section id="tools" aria-label="Tools" hidden>
+  <div><button id="behind" aria-pressed="false">Look behind</button><small>See what the phone has already passed.</small></div>
+  <div><button id="mapButton">Map</button><small>A floor plan. Name places and get arrows to them.</small></div>
+  <div><button id="scan" aria-pressed="false">Scan an object</button><small>Click something to turn it into a model you can change.</small></div>
+  <div><button id="guess" aria-pressed="false" hidden>Guess missing</button><small>AI paints in what the camera never saw.</small></div>
+  <div><button id="polish" aria-pressed="false" hidden>Polish</button><small>Sharpens the view while you hold it still. Difix by NVIDIA, for research and evaluation only.</small></div>
+  <div><button id="make" onclick="location.href='insomnia'">Make a model</button><small>From words, a picture or a CAD file.</small></div>
+  <div><button id="install" hidden>Install Wake</button><small>Opens in its own window, like an app.</small></div>
+</section>
+<section id="empty" hidden><h2>Your world will appear here</h2><p>Connect your phone, then walk around with it.</p><div><button class="main" id="emptyConnect">Connect phone</button><button id="emptyFilm">Use a video</button></div></section>
 
 <dialog id="pair" aria-labelledby="pairTitle">
   <div class="qr"><img id="qr" alt="QR code that opens the camera page on your phone" width="220" height="220"></div>

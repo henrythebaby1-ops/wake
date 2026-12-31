@@ -34,5 +34,5 @@ export function polisher(app) {
       clean(); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, o.width, o.height); shoot(o.convertToBlob({ type: 'image/jpeg', quality: .95 }))
     }
   }
-  return { frame, off, show: yes => { b.hidden = !yes || !!app.replay; if (!yes) off() }, get on() { return on } }
+  return { frame, off, show: yes => { b.hidden = !yes || !!app.replay || !!document.documentElement.dataset.replay; if (!yes) off() }, get on() { return on } }
 }

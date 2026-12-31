@@ -40,6 +40,8 @@ h1{font-size:clamp(38px,4.6vw,58px);line-height:1.04;letter-spacing:-.022em;font
 .hint{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:22px;color:var(--soft)}
 @keyframes nudge{0%,100%{transform:none}30%{transform:rotate(5deg)}60%{transform:rotate(-1deg)}}.nudge .stub{animation:nudge .5s 2}
 .hint{color:var(--soft)}
+.starts{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}.btn.big{min-height:54px;padding:0 24px;font-size:19px}.hero p.note{font-size:15.5px;margin-top:14px;max-width:46ch}
+.steps{list-style:none;counter-reset:s;padding:0;margin:20px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px 32px;color:var(--soft)}.steps li{counter-increment:s;display:grid;grid-template-columns:auto 1fr;column-gap:12px}.steps li::before{content:counter(s);grid-row:1/3;width:32px;height:32px;border-radius:8px;background:var(--go);color:var(--on-go);font:400 17px/32px var(--mono);text-align:center}.steps b{color:var(--ink)}
 section{padding:64px 0 0}h2{font-size:28px;line-height:1.15;letter-spacing:-.015em;font-weight:700}
 .lead{color:var(--soft);margin-top:6px;max-width:70ch}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:16px;margin-top:22px}
@@ -52,12 +54,14 @@ footer{color:var(--soft);font-size:15px;padding:52px 0 56px;display:grid;gap:10p
 @media(max-width:860px){.hero{grid-template-columns:1fr;gap:36px;padding:44px 0 48px}.mac{grid-template-columns:1fr;padding:22px}.ticket{height:250px}.stub{flex-basis:104px}.perf{right:96px}.body strong{font-size:38px}nav a.min{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
-<nav><div class="wrap"><span class="name"><img src="web/logo.svg" alt="" width="32" height="32">Wake <span class="beta">BETA</span></span><a class="min" href="#programs">Programs</a><a class="min" href="#models">Models</a><a class="min" href="#macapp">Mac app</a><a id="code" href="#">Code</a></div></nav>
+<nav><div class="wrap"><span class="name"><img src="web/logo.svg" alt="" width="32" height="32">Wake <span class="beta">BETA</span></span><a class="min" href="#how">How it works</a><a class="min" href="#programs">Programs</a><a class="min" href="#models">Models</a><a class="min" href="#macapp">Mac app</a><a id="code" href="#">Code</a></div></nav>
 <main>
 <div class="top"><div class="wrap hero">
   <div>
     <h1>Walk around. Your world appears in 3D.</h1>
     <p>Your phone films, your computer builds the place around you, and it remembers what’s behind you.</p>
+    <div class="starts"><a class="btn go big" id="go" data-go href="app.html?as=computer">Start on this computer</a><a class="btn big" data-go href="app.html?as=test">Watch a demo</a></div>
+    <p class="note" id="needs">Free, nothing to install. Needs Chrome or Edge, and downloads about 250 MB the first time.</p>
   </div>
   <div id="booth">
     <div class="ticket">
@@ -66,14 +70,18 @@ footer{color:var(--soft);font-size:15px;padding:52px 0 56px;display:grid;gap:10p
       <i class="perf"></i>
       <div class="part stub" aria-hidden="true"><div><b>BETA</b><br>Admit one</div></div>
     </div>
-    <div class="hint" id="before"><span>Pull the stub to tear it off and get in.</span><button class="btn" id="tear">Tear it for me</button></div>
+    <div class="hint" id="before"><span>Pull the stub to tear it, or just press Start.</span><button class="btn" id="tear">Tear it for me</button></div>
     <div class="hint" id="after" tabindex="-1" hidden><span>You’re in.</span><a class="btn go" data-go href="app.html">Open Wake</a></div>
   </div>
 </div>
 </div>
 <div class="wrap">
+<section id="how">
+  <h2>How it works</h2>
+  <ol class="steps"><li><b>Start on your computer.</b> It shows a code.</li><li><b>Scan it with your phone.</b> Open the link and tap Start.</li><li><b>Walk slowly.</b> The phone tells you where to point, and your computer draws the place.</li></ol>
+</section>
 <section id="programs">
-  <h2>Programs</h2>
+  <h2>More you can do</h2>
   <div class="cards">
     <div class="card"><h3>Live</h3><p>Film with your phone and watch the 3D world grow on your computer, with live sound. Replay the whole walk afterwards. Includes a floor plan, GPS arrows to places you name, and videos from your gallery.</p><a class="btn go" data-go href="app.html">Start Live</a></div>
     <div class="card"><h3>Sleep</h3><p>Put your phone on something that moves, like a robot vacuum or a cart, and tap once. The screen goes dark while it films and maps by itself.</p><a class="btn" data-go href="phone.html?sleep">Start Sleep</a></div>
@@ -81,13 +89,12 @@ footer{color:var(--soft);font-size:15px;padding:52px 0 56px;display:grid;gap:10p
     <div class="card"><h3>Insomnia</h3><p>Make 3D models from words, from a picture of one object, or from a damaged STL or OBJ file that needs repair. It runs on your Mac, so it comes with the Mac app.</p><a class="btn" href="https://github.com/henrythebaby1-ops/wake/releases/latest/download/Wake.dmg">Get Wake for Mac</a></div>
     <div class="card"><h3>Scan and Walk</h3><p>Cut an object out of your world, drag its points and save it as a model. Or walk through the place like a game, with W A S D or the arrow keys.</p><a class="btn" data-go href="app.html?as=test">Try it on the test walk</a></div>
     <div class="card"><h3>Screen share</h3><p>See your computer’s screen on your phone. Press a button on the computer, then type the code on the phone.</p><a class="btn" data-go href="share.html">Share a screen</a></div>
-    <div class="card"><h3>Test walk</h3><p>No phone nearby? Watch a recorded walk through a computer-made building get mapped, then replay it with sound.</p><a class="btn" data-go href="app.html?as=test">Watch the test</a></div>
   </div>
   <img class="shot" src="web/shot.webp" width="1600" height="900" alt="Wake’s 3D view of a corridor, with blue arrows on the floor leading to a pin">
 </section>
 <section id="models">
   <h2>Models</h2>
-  <p class="lead">Each one trades speed for detail. Pick one under Details while you map.</p>
+  <p class="lead">Each one trades speed for detail. Wake picks a good one for you. You can change it under Settings while you map.</p>
   <div class="cards">
     <div class="card"><h3><img src="web/logo.svg" alt="" width="22" height="22">wake/dozing</h3><p>The quickest. Less detail, and it sees the most views per second.</p><div class="foot"><span class="tag own">Fine-tuned</span><span class="tag">small</span><span class="tag">280 × 210</span></div></div>
     <div class="card"><h3><img src="web/logo.svg" alt="" width="22" height="22">wake/wake</h3><p>The best balance for walking around.</p><div class="foot"><span class="tag own">Fine-tuned</span><span class="tag">small</span><span class="tag">336 × 252</span></div></div>
@@ -128,7 +135,9 @@ function rip(vx) {
   requestAnimationFrame(function fall() { x += vx; vy += .7; y += vy; r += 2.6; if (y > 160) o -= .06; pose(x, y, r, Math.max(o, 0)); if (o > 0) requestAnimationFrame(fall); else stub.style.visibility = 'hidden' })
 }
 $('tear').onclick = () => { if (calm) return rip(4); const t = performance.now(); requestAnimationFrame(function pull(n) { a = Math.min(22, (n - t) * .05); booth.classList.add('torn'); pose(a * .3, 0, Math.max(0, a)); if (a < 22) requestAnimationFrame(pull); else { off = [a * .3, 0]; rip(4) } }) }
-addEventListener('click', e => { if (!has && e.target.closest('[data-go]')) { e.preventDefault(); booth.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' }); booth.classList.remove('nudge'); void booth.offsetWidth; booth.classList.add('nudge'); $('tear').focus({ preventScroll: true }) } })
+// pressing any Start tears the ticket on the way in, so it never stands in the way
+addEventListener('click', e => { const to = e.target.closest('[data-go]'); if (has || !to || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); $('tear').click(); setTimeout(() => location.href = to.href, calm ? 0 : 650) })
+if (/Android|iPhone|iPad|Mobi/.test(navigator.userAgent)) { $('go').textContent = 'Use this phone as the camera'; $('go').href = 'phone.html'; $('needs').textContent = 'Free, nothing to install. You also need a computer with Chrome or Edge: open this page there and press Start to get a code.' }
 navigator.serviceWorker?.register('sw.js')
 </script>
 </html>

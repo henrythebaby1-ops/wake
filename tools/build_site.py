@@ -26,7 +26,7 @@ shutil.copy(rec, out / "walk.bin")
 html = (web / "viewer.html").read_text()
 html = html.replace('<html lang="en">', f'<html lang="en" data-replay="walk.bin" data-repo="{repo}">')
 html = html.replace("<title>Wake</title>", '<title>Wake: a live 3D world from your phone’s camera</title>\n<meta name="description" content="Wake turns a phone camera into a live 3D world on a Mac, and remembers what the camera has passed.">')
-make = '  <button id="make" onclick="location.href=\'insomnia\'">Make a model</button>\n'       # Insomnia's models run on the Mac, not in a browser
+make = '  <div><button id="make" onclick="location.href=\'insomnia\'">Make a model</button><small>From words, a picture or a CAD file.</small></div>\n'       # Insomnia's models run on the Mac, not in a browser
 assert make in html; html = html.replace(make, "")
 (out / "app.html").write_text(html)
 (out / "index.html").write_text((web / "home.html").read_text().replace('<html lang="en">', f'<html lang="en" data-repo="{repo}">'))

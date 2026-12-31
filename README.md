@@ -6,7 +6,7 @@
 
 Your phone streams what its camera sees. Your Mac turns it into a 3D world while you walk, and keeps everything you have passed, so you can turn around and look at it from any angle.
 
-**[Open Wake](https://henrythebaby1-ops.github.io/wake/)**: tear the beta ticket, then choose computer, phone or test walk. It is free and there is nothing to install.
+**[Open Wake](https://henrythebaby1-ops.github.io/wake/)**: press **Start** on your computer, then scan the code with your phone. It is free and there is nothing to install.
 
 This is a beta. Some things are rough.
 
@@ -24,11 +24,11 @@ The Mac app isn't notarized by Apple, so macOS blocks the first opening. Open it
 
 - **Live**: film with the phone, see the world on the computer.
 - **Coach**: while you film, the phone tells you what it needs, like a 3D scanner: "Scan the left side of the office chair", "Point left. I can't see that side yet", or "Stop. Point back" when it has lost its place. If it isn't sure what something is, it says "this object"; naming objects works with the Mac version only. A shaky hand doesn't count as moving fast. A round map in the corner shows what is scanned from above, with orange dots for gaps. Tap the map to enlarge it, or switch it all off with **Tips**.
-- **Scan**: press **Scan** (or `G`) on the computer to see the grid on every surface, then click an object. Wake cuts it out of the room and makes a closed model of squares. Drag any point and its neighbours follow. Orange points are guesses for sides the camera never saw. Save it as OBJ (real squares, with colours) or STL (for 3D printing).
+- **Scan**: press **Tools**, **Scan an object** (or `G`) on the computer to see the grid on every surface, then click an object. Wake cuts it out of the room and makes a closed model of squares. Drag any point and its neighbours follow. Orange points are guesses for sides the camera never saw. Save it as OBJ (real squares, with colours) or STL (for 3D printing).
 - **Walk**: press **Walk** (or `5`) to move through your world like a game. `W A S D` or the arrow keys walk, the mouse looks, `Shift` runs, `Space` jumps, and walls stop you.
 - **Sleep**: put the phone on something that moves, such as a cart, a robot vacuum or a bike mount, and tap once. The phone's screen goes dark and it maps by itself. It stops after three minutes without movement. Double-tap to wake it.
 - **Half Awake**: look around real streets, zoom from close up to a "tiny planet", and move along the street. **Turn** makes your own round view: turn on the spot and the phone's pictures are joined. **Views** is the shared gallery.
-- **Insomnia** (Mac only): press **Make a model**. **Words** turns a description into a solid model with sliders; it starts from 32 built-in designs and a small language model changes or writes the rest, so it is best at clear shapes. **Picture** makes a model from a photo of one object, and guesses the sides the photo doesn't show. **CAD file** repairs an STL or OBJ: it closes holes, turns faces the right way and removes doubled ones (export STEP files as STL first). Save as STL or OBJ. The first use downloads the models: about 3 GB for words, 1.9 GB for pictures.
+- **Insomnia** (Mac only): press **Tools**, **Make a model**. **Words** turns a description into a solid model with sliders; it starts from 32 built-in designs and a small language model changes or writes the rest, so it is best at clear shapes. **Picture** makes a model from a photo of one object, and guesses the sides the photo doesn't show. **CAD file** repairs an STL or OBJ: it closes holes, turns faces the right way and removes doubled ones (export STEP files as STL first). Save as STL or OBJ. The first use downloads the models: about 3 GB for words, 1.9 GB for pictures.
 - **Screen share**: press a button on the computer, type the code on the phone, and see the computer's screen.
 - **Videos**: use a video from the phone's gallery or the computer in place of the live camera.
 
@@ -36,7 +36,7 @@ The Mac app isn't notarized by Apple, so macOS blocks the first opening. Open it
 
 **Replay**: walk through it again from any moment, with the camera picture and the sound, while you look around freely. The world builds up again as the phone saw it. Play it at half, double or four times the speed. Mapping carries on in the meantime. The recording lives in the open page and is gone when you close or reload it, unless you press **Save world**, which puts it in the file.
 
-**Realistic**: when the phone stops for a few seconds, Wake lines all its photos up with each other, fuses their depth into one continuous surface, and lays the sharpest photo over each part of it. The live points are replaced when it is ready (about 25 s after a 46 m walk on an M1, and about 30 s for a 20 s walk on the website). Press **Realistic** to switch between the two. The Mac version also has **Best quality** in **Details**: a second, much larger model measures every view again first. That takes a few minutes, and its first use downloads 3.8 GB.
+**Realistic**: when the phone stops for a few seconds, Wake lines all its photos up with each other, fuses their depth into one continuous surface, and lays the sharpest photo over each part of it. The live points are replaced when it is ready (about 25 s after a 46 m walk on an M1, and about 30 s for a 20 s walk on the website). Press **Realistic** to switch between the two. The Mac version also has **Best quality** in **Settings**: a second, much larger model measures every view again first. That takes a few minutes, and its first use downloads 3.8 GB.
 
 **Blind spots**: small places the camera never saw are closed with a smooth patch in the colours around them, and the floor carries on under furniture. The phone still asks you to scan them, and real footage replaces the patch. The outer edge of a scan stays open.
 
@@ -76,13 +76,13 @@ To try it without a phone: `./start.command --video some-walk.mov`
 | **Free** | Wherever you like |
 | **Walk** | On foot, as in a game |
 
-Drag to look, scroll to zoom, right-drag to slide, `W A S D` to move, `Q` `E` for down and up, `B` to look behind. **Details** has the model choice, point size, and saving the world as a PLY file.
+Drag to look, scroll to zoom, right-drag to slide, `W A S D` to move, `Q` `E` for down and up, `B` to look behind. **Tools** has the map, scanning and the other extras. **Settings** has the model choice, point size, and saving the world as a PLY file.
 
 ## Install the web app
 
 In Chrome or Edge, press **Install** in the viewer. In Safari, choose **File, Add to Dock**; on an iPhone, **Share, Add to Home Screen**. The installed app fills the screen with your first click. Press `Esc` or the full screen button to leave, `F` to switch. iPhones don't let web pages go full screen, but an app on the Home Screen opens without the browser's bars.
 
-Everything can be done from the keyboard: `Tab` to move between controls, arrow keys to look around, `+` and `-` to zoom, `1` to `4` for the viewpoints, `Esc` to close Details. Wake follows your system's reduced motion, contrast and transparency settings.
+Everything can be done from the keyboard: `Tab` to move between controls, arrow keys to look around, `+` and `-` to zoom, `1` to `4` for the viewpoints, `Esc` to close Tools. Wake follows your system's reduced motion, contrast and transparency settings.
 
 ## Which model
 

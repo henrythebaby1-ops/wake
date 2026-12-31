@@ -126,7 +126,7 @@ function addChunk(h, buf, at) {
   const mesh = new T.Points(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: cloudVS, fragmentShader: cloudFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, rad: { value: h.rad }, grow: { value: 1 }, born: { value: calm ? -99 : U.now.value }, reach: { value: Math.max(ext.z, .01) }, ms: { value: 1 }, photo: { value: 0 }, lens: { value: new T.Vector2(...h.lens || [1, 1]) }, tex: { value: new T.Vector2(1, 1) }, shot: { value: blank }, gain: { value: V(...h.gain || [1, 1, 1]) } } }))
   mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(h.m); mesh.frustumCulled = false
   const c = { h, mesh, at: old ? old.at : deck.tick(), n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); chunks.set(h.id, c); world.add(mesh); total += h.n
-  hunch.tell(); $('finish').hidden = chunks.size < 6; if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
+  if (chunks.size === 2) { $('empty').hidden = true; greet() } hunch.tell(); $('finish').hidden = chunks.size < 6; if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
   // floor height near the camera, for the trail
   if (h.n > 500) {
     const p = V(), o = V().setFromMatrixPosition(mesh.matrix), ys = []
@@ -399,6 +399,7 @@ const BLURB = { fast: 'Quickest updates, less detail.', small: 'Best balance for
 let S = {}, hint = null
 function toast(m) { $('toast').textContent = m; clearTimeout(hint); hint = setTimeout(() => $('toast').textContent = '', 4500) }
 function status() {
+  $('empty').hidden = !!replay && !mode || mode === 'test' || chunks.size > 0 || !!S.fail || seen
   if (replay && mode !== 'computer') return
   const el = $('status'), [c, m] = S.fail ? ['bad', S.fail] : S.get ? ['busy', S.get] : S.loading ? ['busy', 'Loading the model'] : S.off ? ['bad', 'Wake has stopped on this Mac. Start it again.'] : !S.model ? ['busy', 'Starting up'] :
     S.finishing != null ? ['busy', `${{ get: 'Getting the VGGT model', best: 'Measuring everything again' }[S.what] || 'Making it realistic'}: ${Math.round(S.finishing * 100)}%`] : S.state === 'lost' ? ['bad', 'Lost the way. Point the phone at something already mapped.'] : S.state === 'paused' ? ['', chunks.size ? 'Phone paused. The world is still here.' : 'Phone paused'] : S.state === 'tracking' ? ['on', 'Mapping live'] : ['', 'Waiting for your phone']
@@ -452,7 +453,14 @@ async function unpack(f) {
 }
 // a video from this computer, played into the engine as if a phone were filming
 let reel = null
-$('film').onclick = () => $('file').click()
+$('film').onclick = $('emptyFilm').onclick = () => $('file').click(); $('emptyConnect').onclick = () => $('connect').click()
+const tools = on => { $('tools').hidden = !on; $('toolsButton').setAttribute('aria-expanded', on) }
+$('toolsButton').onclick = () => { tools($('tools').hidden); if (!$('tools').hidden) { if (!$('panel').hidden) $('more').click(); $('tools').querySelector('button:not([hidden])').focus({ focusVisible: false }) } }
+$('tools').addEventListener('click', e => { if (e.target.closest('button')) tools(false) })
+addEventListener('pointerdown', e => { if (!e.target.closest?.('#tools,#toolsButton')) tools(false) }, true)
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('tools').hidden) { tools(false); $('toolsButton').focus() } })
+let greeted = false; try { greeted = localStorage.greeted === '1' } catch {}
+const greet = () => { if (greeted) return; greeted = true; try { localStorage.greeted = '1' } catch {} toast('Drag to look around. Scroll to zoom.') }
 $('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; if (f && (!chunks.size || confirm('Opening a video starts a new world. Save this one first if you want to keep it.'))) film(f) }
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const w = [...e.dataTransfer.files].find(f => f.name.endsWith('.wake')); if (w) return unpack(w); const f = [...e.dataTransfer.files].find(f => f.type.startsWith('video/')); if (!f || (replay && mode !== 'computer')) return; if (!chunks.size || confirm('Opening a video starts a new world. Save this one first if you want to keep it.')) film(f) })
 async function film(file) {
@@ -524,7 +532,7 @@ async function play(url) {
   const me = ++tape
   const root = document.documentElement, repo = root.dataset.repo
   $('models').closest('section').hidden = true; $('reset').hidden = true; $('carve').closest('label').hidden = true
-  if (repo) { $('connect').textContent = 'Get the code'; $('connect').onclick = () => location.href = repo } else $('connect').hidden = true
+  $('connect').textContent = 'Use my phone'; $('connect').onclick = () => location.href = /Android|iPhone|iPad|Mobi/.test(navigator.userAgent) ? 'phone.html' : 'app.html?as=computer'
   const note = t => { $('status').className = 'on'; $('status').lastElementChild.textContent = t }
   S = { model: 'demo', state: 'tracking' }; $('status').className = 'busy'; $('status').lastElementChild.textContent = 'Loading a recorded walk'
   const r = await fetch(url); if (!r.ok) { $('status').className = 'bad'; $('status').lastElementChild.textContent = 'The recorded walk didn’t load. Reload the page to try again.'; return }
