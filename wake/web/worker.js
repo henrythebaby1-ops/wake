@@ -26,7 +26,7 @@ async function weights(url, onProgress) {
 }
 
 // folder under model/, and the picture size in patches of 14 pixels
-const MODELS = { fast: ['small', [20, 15]], small: ['small', [24, 18]], base: ['base', [24, 18]], basehd: ['base', [32, 24]] }
+const MODELS = { smallhd: ['small', [32, 24]], fast: ['small', [20, 15]], small: ['small', [24, 18]], base: ['base', [24, 18]], basehd: ['base', [32, 24]] }
 
 async function start({ model, py }) {
   if (!await openGPU().then(d => d && (d.destroy(), true))) return tell('fail', { why: 'gpu' })

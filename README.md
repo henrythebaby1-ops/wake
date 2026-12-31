@@ -23,7 +23,7 @@ The Mac app isn't notarized by Apple, so macOS blocks the first opening. Open it
 ## Programs
 
 - **Live**: film with the phone, see the world on the computer.
-- **Coach**: while you film, the phone tells you what to do next: slow down, speed up, turn on a light, look right, step around something that hides the floor. A round map in the corner shows what is scanned from above, with orange dots for gaps, and a net of blue squares lies on what is being measured. Tap the map to enlarge it, or switch it all off with **Tips**.
+- **Coach**: while you film, the phone tells you what it needs, like a 3D scanner: "Scan the left side of the office chair", "Point left. I can't see that side yet", or "Stop. Point back" when it has lost its place. If it isn't sure what something is, it says "this object"; naming objects works with the Mac version only. A shaky hand doesn't count as moving fast. A round map in the corner shows what is scanned from above, with orange dots for gaps. Tap the map to enlarge it, or switch it all off with **Tips**.
 - **Scan**: press **Scan** (or `G`) on the computer to see the grid on every surface, then click an object. Wake cuts it out of the room and makes a closed model of squares. Drag any point and its neighbours follow. Orange points are guesses for sides the camera never saw. Save it as OBJ (real squares, with colours) or STL (for 3D printing).
 - **Walk**: press **Walk** (or `5`) to move through your world like a game. `W A S D` or the arrow keys walk, the mouse looks, `Shift` runs, `Space` jumps, and walls stop you.
 - **Sleep**: put the phone on something that moves, such as a cart, a robot vacuum or a bike mount, and tap once. The phone's screen goes dark and it maps by itself. It stops after three minutes without movement. Double-tap to wake it.
@@ -37,6 +37,10 @@ The Mac app isn't notarized by Apple, so macOS blocks the first opening. Open it
 **Replay**: walk through it again from any moment, with the camera picture and the sound, while you look around freely. The world builds up again as the phone saw it. Play it at half, double or four times the speed. Mapping carries on in the meantime. The recording lives in the open page and is gone when you close or reload it, unless you press **Save world**, which puts it in the file.
 
 **Realistic**: when the phone stops for a few seconds, Wake lines all its photos up with each other, fuses their depth into one continuous surface, and lays the sharpest photo over each part of it. The live points are replaced when it is ready (about 25 s after a 46 m walk on an M1, and about 30 s for a 20 s walk on the website). Press **Realistic** to switch between the two. The Mac version also has **Best quality** in **Details**: a second, much larger model measures every view again first. That takes a few minutes, and its first use downloads 3.8 GB.
+
+**Blind spots**: small places the camera never saw are closed with a smooth patch in the colours around them, and the floor carries on under furniture. The phone still asks you to scan them, and real footage replaces the patch. The outer edge of a scan stays open.
+
+**Polish** (Mac only): hold the view still and [Difix](https://huggingface.co/nvidia/difix) by NVIDIA cleans up the picture in about 5 to 8 seconds. It changes the picture on screen, not the 3D world, and it can invent small details such as writing. The first use downloads 3.8 GB and needs about 6 GB of free memory. NVIDIA allows it for research and evaluation only.
 
 **Guess missing** (Mac only): AI paints in walls, floors and other parts the camera never saw. It looks around from where the phone stood, picks up to eight views with the most holes and takes about 4 seconds for each on an M1. Everything it adds has purple stripes, because it is made up. Press the button again to hide it. Guesses are left out of saved worlds and exports. The first use downloads a 208 MB model.
 

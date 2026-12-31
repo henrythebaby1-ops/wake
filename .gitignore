@@ -9,5 +9,6 @@ __pycache__/
 /walk/
 *.bin
 !wake/words.npz
+!wake/names.npz
 /dist/
 /build/

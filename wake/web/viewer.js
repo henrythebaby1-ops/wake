@@ -394,6 +394,7 @@ requestAnimationFrame(frame)
 setInterval(() => { const t = performance.now(); gov.fps = gov.n * 1000 / (t - gov.t); gov.t = t; gov.n = 0; stats(); gov.worst = 0 }, 1000)
 
 // ---------------------------------------------------------------- interface
+const WEB = { fast: { label: 'Dozing', made: 'Fine-tuned', note: 'Quickest updates, less detail.' }, small: { label: 'Wake', made: 'Fine-tuned', note: 'Best balance for walking.' }, smallhd: { label: 'Lucid', made: 'Fine-tuned', note: 'Finer detail, about half the speed.' }, basehd: { label: 'Dreaming', made: 'Original', note: 'Steadier shapes. Walk slowly.' } }
 const BLURB = { fast: 'Quickest updates, less detail.', small: 'Best balance for walking.', smallhd: 'Finer detail, about half the speed.', base: 'Steadier shapes, about half the speed.', basehd: 'Finest shapes. Move slowly.', full: 'Best geometry. Move slowly.' }
 let S = {}, hint = null
 function toast(m) { $('toast').textContent = m; clearTimeout(hint); hint = setTimeout(() => $('toast').textContent = '', 4500) }
@@ -411,7 +412,7 @@ function stats() {
   $('stats').replaceChildren(...r.flatMap(([a, b]) => { const x = document.createElement('dt'), y = document.createElement('dd'); x.textContent = a; y.textContent = b; return [x, y] }))
 }
 function models(list, want) {
-  $('models').replaceChildren(...Object.entries(list).map(([k, m]) => { const b = document.createElement('button'), s = document.createElement('small'), t = document.createElement('span'), i = document.createElement('i'); b.role = 'radio'; b.dataset.key = k; tick(b, k === want); t.append(m.label || m); if (m.made) { i.textContent = m.made; i.className = m.made === 'Fine-tuned' ? 'own' : ''; t.append(' ', i) } b.append(t, s); s.textContent = m.note || BLURB[k] || ''; b.onclick = () => { mark(k); send({ do: 'model', key: k }) }; return b }))
+  $('models').replaceChildren(...Object.entries(list).map(([k, m]) => { const b = document.createElement('button'), s = document.createElement('small'), t = document.createElement('span'), i = document.createElement('i'); b.role = 'radio'; b.dataset.key = k; tick(b, k === want); t.append(Object.assign(document.createElement('b'), { textContent: m.label || m })); if (m.made) { i.textContent = m.made; i.className = m.made === 'Fine-tuned' ? 'tag own' : 'tag'; t.append(' ', i) } b.append(t, s); s.textContent = m.note || BLURB[k] || ''; b.onclick = () => { mark(k); send({ do: 'model', key: k }) }; return b }))
 }
 for (const b of $('modes').children) tick(b, b.dataset.mode === rig.mode)
 const mark = k => { for (const b of $('models').children) tick(b, b.dataset.key === k) }
@@ -555,7 +556,7 @@ $('install').onclick = async () => { if (!offer) return; const o = offer; offer 
 async function map() {
   const { live, obstacle } = await import('./live.js'), no = await obstacle(); if (no) return no
   mode = 'computer'; $('home').hidden = false
-  models({ fast: 'Fast', small: 'Small', base: 'Base', basehd: 'Base HD' }, 'small')
+  models(WEB, 'small')
   $('pairTitle').textContent = 'Connect your phone'; $('qr').hidden = true
   const steps = html => $('pair').querySelector('ol').innerHTML = html
   steps('<li>Getting a code…</li>'); $('pair').showModal(); $('later').focus(); S = { get: 'Getting the 3D model' }; status()
