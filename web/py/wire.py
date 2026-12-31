@@ -31,6 +31,9 @@ def finish_messages(p):
     for i, v, d, f in p["skin"]:
         lo = v.min(0); size = np.maximum(v.max(0) - lo, 1e-6); n = len(v); q = np.zeros((n, 4), np.uint16); q[:, :3] = np.round((v - lo) / size * 65535); c = np.ascontiguousarray(d); wide = n > 65535
         yield pack(dict(type="skin", id=i, nv=n, nt=len(f), wide=wide, lo=lo.tolist(), size=size.tolist()), q.tobytes(), c.tobytes(), f.astype(np.uint32 if wide else np.uint16).tobytes())
+    if p.get("fill") is not None:                                   # smooth guesses where no picture reached
+        v, c, f = p["fill"]; lo = v.min(0); size = np.maximum(v.max(0) - lo, 1e-6); n = len(v); q = np.zeros((n, 4), np.uint16); q[:, :3] = np.round((v - lo) / size * 65535)
+        yield pack(dict(type="fill", nv=n, nt=len(f), lo=lo.tolist(), size=size.tolist()), q.tobytes(), np.c_[c, np.full(n, 255, np.uint8)].astype(np.uint8).tobytes(), f.astype(np.uint32).tobytes())
     yield json.dumps(dict(type="finished"))
 
 

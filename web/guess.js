@@ -68,5 +68,5 @@ export function guesser(app) {
     if (app.playing()) return app.toast('Stop the replay first.'); if (!group.children.length || chunks.size > size * 1.15) return start()
     group.visible = !group.visible; button.setAttribute('aria-pressed', group.visible)
   }
-  return { start, clear, look, spots, group, tell: () => { button.hidden = !!app.replay || chunks.size < 4 }, get busy() { return !!run } }
+  return { start, clear, look, spots, group, tell: () => { button.hidden = !!app.replay || chunks.size < 4 }, get busy() { return !!run }, get has() { return !!run || (group.visible && group.children.length > 0) } }
 }

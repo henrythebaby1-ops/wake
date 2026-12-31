@@ -19,7 +19,7 @@ ml = types.ModuleType("mlx"); ml.core = mx
 ps = types.ModuleType("psutil"); ps.Process = lambda: types.SimpleNamespace(memory_info=lambda: types.SimpleNamespace(rss=0)); ps.virtual_memory = lambda: types.SimpleNamespace(available=0)
 sys.modules.update({"mlx": ml, "mlx.core": mx, "psutil": ps})
 
-model = types.ModuleType("wake.model"); model.CACHE = Path("/tmp"); model.MODELS = {k: dict(label=v) for k, v in dict(fast="Fast", small="Small", base="Base", basehd="Base HD").items()}
+model = types.ModuleType("wake.model"); model.CACHE = Path("/tmp"); model.MODELS = {k: dict(label=v) for k, v in dict(fast="Fast", small="Small", base="Base", basehd="Base HD", smallhd="Small HD").items()}
 
 
 class Model:

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { guide, save } from './guide.js'
 import { modeler } from './model.js'
 import { guesser } from './guess.js'
+import { polisher } from './polish.js'
 import { player, soundOf } from './replay.js'
 T.ColorManagement.enabled = false
 const $ = id => document.getElementById(id), replay = document.documentElement.dataset.replay     // set on the website
@@ -60,6 +61,9 @@ void main(){if(d.a<-.012)discard;vec3 l=ego-eye;float k=dot(g-eye,l)/dot(l,l),s=
   if(s<1.){vec2 q=floor(gl_FragCoord.xy);if(s<=fract(52.9829189*fract(dot(q,vec2(.06711056,.00583715))))+.001)discard;}
   o=vec4(clamp(texture(shot,p.xy/p.z*lens+.5).rgb*gain+d.rgb*127./255.,0.,1.),1.);if(net>0.)o.rgb=grid(o.rgb,g,normalize(cross(dFdx(g),dFdy(g))),length(g-eye)/px);}`
 
+// Places no picture reached: smooth patches in the colours around them
+const fillFS = skinFS.replace('texture(shot,p.xy/p.z*lens+.5).rgb*gain+d.rgb*127./255.', 'd.rgb').replace('if(d.a<-.012)discard;', '')
+
 // Shading from depth alone: darkens creases, closes hairline gaps, fades into the sky
 const post = new T.ShaderMaterial({
   depthTest: false, depthWrite: false,
@@ -108,7 +112,7 @@ let unit = 1, path = [], floors = [], floor = -1.4, chunks = new Map(), poses = 
 const egoP = V(), egoQ = new T.Quaternion(), fwd = V()
 const flip = new T.Matrix4().makeScale(1, -1, -1)     // camera axes: y down, z forward -> three's y up, z back
 function clear() {
-  stroll.forget(); way.clear(); deck.clear(); newest = null; strip(); hunch.clear(); veils = null; $('finish').hidden = true
+  stroll.forget(); way.clear(); deck.clear(); newest = null; strip(); hunch.clear(); veils = null; $('finish').hidden = true; shine.show(false)
   chunks.forEach(drop)
   chunks.clear(); path = []; floors = []; poses = []; pose = null; hasEgo = false; ego.visible = foot.visible = false; total = 0; floor = -1.4; drawTrail()
 }
@@ -122,7 +126,7 @@ function addChunk(h, buf, at) {
   const mesh = new T.Points(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: cloudVS, fragmentShader: cloudFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, rad: { value: h.rad }, grow: { value: 1 }, born: { value: calm ? -99 : U.now.value }, reach: { value: Math.max(ext.z, .01) }, ms: { value: 1 }, photo: { value: 0 }, lens: { value: new T.Vector2(...h.lens || [1, 1]) }, tex: { value: new T.Vector2(1, 1) }, shot: { value: blank }, gain: { value: V(...h.gain || [1, 1, 1]) } } }))
   mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(h.m); mesh.frustumCulled = false
   const c = { h, mesh, at: old ? old.at : deck.tick(), n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); chunks.set(h.id, c); world.add(mesh); total += h.n
-  hunch.tell(); $('finish').hidden = chunks.size < 6; if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
+  if (chunks.size === 2) { $('empty').hidden = true; greet() } hunch.tell(); $('finish').hidden = chunks.size < 6; if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
   // floor height near the camera, for the trail
   if (h.n > 500) {
     const p = V(), o = V().setFromMatrixPosition(mesh.matrix), ys = []
@@ -148,10 +152,11 @@ function hide(id, idx) {
   if (hi >= lo) { a.addUpdateRange(lo * 4, (hi - lo + 1) * 4); a.needsUpdate = true }
 }
 // ---- the finished surface
+let fill = null, filling = null
 const skins = new Map(); let looks = true, parts = null
 const dress = () => { finished = skins.size > 0 && looks; $('finish').setAttribute('aria-pressed', finished) }
 let finished = false
-function strip() { skins.forEach(m => { m.parent?.remove(m); m.geometry.dispose(); m.material.dispose() }); skins.clear(); parts = null; chunks.forEach(c => { const a = c.mesh.geometry.attributes.normal; if (c.veiled) { for (let i = 3; i < a.array.length; i += 4) a.array[i] = 0; a.needsUpdate = true; c.veiled = null } }); dress() }
+function strip() { skins.forEach(m => { m.parent?.remove(m); m.geometry.dispose(); m.material.dispose() }); skins.clear(); parts = null; if (fill) { world.remove(fill); fill.geometry.dispose(); fill.material.dispose(); fill = null } chunks.forEach(c => { const a = c.mesh.geometry.attributes.normal; if (c.veiled) { for (let i = 3; i < a.array.length; i += 4) a.array[i] = 0; a.needsUpdate = true; c.veiled = null } }); dress() }
 function addSkin(h, buf, at) {
   const c = chunks.get(h.id); if (!c) return
   const g = new T.BufferGeometry(), nv = h.nv, nt = h.nt; let k = at
@@ -161,8 +166,12 @@ function addSkin(h, buf, at) {
   const u = c.mesh.material.uniforms, m = new T.Mesh(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: skinVS, fragmentShader: skinFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, lens: u.lens, gain: u.gain, shot: u.shot, photo: u.photo } }))
   m.matrixAutoUpdate = false; m.matrix = c.mesh.matrix; m.matrixWorldNeedsUpdate = true; m.frustumCulled = false; m.userData = { raw: packed(h, buf.slice(at)), id: h.id, ball: new T.Sphere() }; parts.push(m)
 }
+function addFill(h, buf, at) {
+  const g = new T.BufferGeometry(); let k = at; g.setAttribute('position', new T.BufferAttribute(new Uint16Array(buf.slice(k, k += h.nv * 8)), 4, true)); g.setAttribute('color', new T.BufferAttribute(new Uint8Array(buf.slice(k, k += h.nv * 4)), 4, true)); g.setIndex(new T.BufferAttribute(new Uint32Array(buf.slice(k, k + h.nt * 12)), 1))
+  filling = new T.Mesh(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, side: T.DoubleSide, vertexShader: skinVS, fragmentShader: fillFS, uniforms: { ...U, lo: { value: V(...h.lo) }, ext: { value: V(...h.size) } } })); filling.frustumCulled = false; filling.visible = false; filling.userData.raw = packed(h, buf.slice(at))
+}
 function finishEnd(d) {        // everything is here: swap in one go
-  const fresh = parts || []; strip(); for (const m of fresh) { skins.set(m.userData.id, m); m.visible = false; world.add(m) } dress(); $('finish').hidden = !skins.size
+  const fresh = parts || []; strip(); for (const m of fresh) { skins.set(m.userData.id, m); m.visible = false; world.add(m) } fill = filling; filling = null; if (fill) world.add(fill); dress(); $('finish').hidden = !skins.size; shine.show(skins.size > 0)
   skins.forEach((m, id) => { const c = chunks.get(id); if (c?.shot && c.res === 400 && chunks.size <= 320) develop(c, c.shot) })
 }
 function veil(id, bits) { (veils ||= new Map()).set(id, bits) }
@@ -353,6 +362,7 @@ function detail() {
     // photos keep the detail, so fewer and larger discs do
     c.f = clamp(px * px * (c.photo ? .02 : .8), .06, 1); c.d = d; sum += c.n * c.f; list.push(c)
   })
+  if (fill) fill.visible = U.done.value > 0 && !deck.re.on && !hunch.has
   skins.forEach((m, id) => { const c = chunks.get(id), b = m.userData.ball; m.matrixWorldNeedsUpdate = true; b.copy(m.geometry.boundingSphere).applyMatrix4(m.matrix); m.visible = U.done.value > 0 && !!c && (!deck.re.on || c.at <= deck.re.T) && fr.intersectsSphere(b); m.renderOrder = b.center.distanceTo(cam.position) - b.radius - 1e4 })
   const budget = 6.5e5 * Math.max(gov.q, .4), k = Math.min(1, budget / Math.max(sum, 1)); gov.drawn = 0
   list.sort((a, b) => a.d - b.d)                             // nearest first: hidden surface is skipped early
@@ -364,6 +374,7 @@ const way = guide({
   me: () => ({ p: hasEgo ? egoP : path.at(-1) || egoP, q: egoQ }), inside: () => rig.eyes > .5, dark: () => dark.matches, toast: m => toast(m), tell: g => deck.re.on || send({ do: 'guide', guide: g })
 })
 const hunch = guesser({ gl, world, U, chunks, skins, cam, replay, blank: () => 0, get unit() { return unit }, get path() { return path }, get floor() { return floor }, eyes: () => rig.eyes, playing: () => deck.re.on, toast: m => toast(m) })
+const shine = polisher({ gl, cam, replay, get unit() { return unit }, playing: () => deck.re.on, toast: m => toast(m) })
 let last = performance.now()
 function frame(now) {
   requestAnimationFrame(frame); const ms = now - last, dt = Math.min(ms / 1000, .1); last = now; U.now.value = now / 1000; govern(ms); fit()
@@ -377,16 +388,18 @@ function frame(now) {
   rig.lid = (rig.lid ?? 6) + ((inside && cam.position.y > y ? 0 : 6) - (rig.lid ?? 6)) * (1 - Math.exp(-dt * 6)); U.cut.value = rig.lid > 5.9 ? 1e6 : y + rig.lid * unit
   U.tube.value = inside && rig.mode === 'chase' ? .7 * unit : 0
   gl.setRenderTarget(rt); gl.setClearColor(0, 0); gl.clear(); gl.render(world, cam)
-  gl.setRenderTarget(null); gl.clear(); gl.render(postScene, postCam); gl.render(over, cam)
+  gl.setRenderTarget(null); gl.clear(); gl.render(postScene, postCam); shine.frame(now, () => {}); gl.render(over, cam)
 }
 requestAnimationFrame(frame)
 setInterval(() => { const t = performance.now(); gov.fps = gov.n * 1000 / (t - gov.t); gov.t = t; gov.n = 0; stats(); gov.worst = 0 }, 1000)
 
 // ---------------------------------------------------------------- interface
+const WEB = { fast: { label: 'Dozing', made: 'Fine-tuned', note: 'Quickest updates, less detail.' }, small: { label: 'Wake', made: 'Fine-tuned', note: 'Best balance for walking.' }, smallhd: { label: 'Lucid', made: 'Fine-tuned', note: 'Finer detail, about half the speed.' }, basehd: { label: 'Dreaming', made: 'Original', note: 'Steadier shapes. Walk slowly.' } }
 const BLURB = { fast: 'Quickest updates, less detail.', small: 'Best balance for walking.', smallhd: 'Finer detail, about half the speed.', base: 'Steadier shapes, about half the speed.', basehd: 'Finest shapes. Move slowly.', full: 'Best geometry. Move slowly.' }
 let S = {}, hint = null
 function toast(m) { $('toast').textContent = m; clearTimeout(hint); hint = setTimeout(() => $('toast').textContent = '', 4500) }
 function status() {
+  $('empty').hidden = !!replay && !mode || mode === 'test' || chunks.size > 0 || !!S.fail || seen
   if (replay && mode !== 'computer') return
   const el = $('status'), [c, m] = S.fail ? ['bad', S.fail] : S.get ? ['busy', S.get] : S.loading ? ['busy', 'Loading the model'] : S.off ? ['bad', 'Wake has stopped on this Mac. Start it again.'] : !S.model ? ['busy', 'Starting up'] :
     S.finishing != null ? ['busy', `${{ get: 'Getting the VGGT model', best: 'Measuring everything again' }[S.what] || 'Making it realistic'}: ${Math.round(S.finishing * 100)}%`] : S.state === 'lost' ? ['bad', 'Lost the way. Point the phone at something already mapped.'] : S.state === 'paused' ? ['', chunks.size ? 'Phone paused. The world is still here.' : 'Phone paused'] : S.state === 'tracking' ? ['on', 'Mapping live'] : ['', 'Waiting for your phone']
@@ -400,7 +413,7 @@ function stats() {
   $('stats').replaceChildren(...r.flatMap(([a, b]) => { const x = document.createElement('dt'), y = document.createElement('dd'); x.textContent = a; y.textContent = b; return [x, y] }))
 }
 function models(list, want) {
-  $('models').replaceChildren(...Object.entries(list).map(([k, label]) => { const b = document.createElement('button'), s = document.createElement('small'); b.role = 'radio'; b.dataset.key = k; tick(b, k === want); b.append(label, s); s.textContent = BLURB[k] || ''; b.onclick = () => { mark(k); send({ do: 'model', key: k }) }; return b }))
+  $('models').replaceChildren(...Object.entries(list).map(([k, m]) => { const b = document.createElement('button'), s = document.createElement('small'), t = document.createElement('span'), i = document.createElement('i'); b.role = 'radio'; b.dataset.key = k; tick(b, k === want); t.append(Object.assign(document.createElement('b'), { textContent: m.label || m })); if (m.made) { i.textContent = m.made; i.className = m.made === 'Fine-tuned' ? 'tag own' : 'tag'; t.append(' ', i) } b.append(t, s); s.textContent = m.note || BLURB[k] || ''; b.onclick = () => { mark(k); send({ do: 'model', key: k }) }; return b }))
 }
 for (const b of $('modes').children) tick(b, b.dataset.mode === rig.mode)
 const mark = k => { for (const b of $('models').children) tick(b, b.dataset.key === k) }
@@ -426,7 +439,7 @@ $('keep').onclick = () => {
   if (!chunks.size) return toast('There is nothing to save yet.'); const out = []
   chunks.forEach(c => { const a = c.mesh.geometry.attributes; out.push(...packed({ ...c.h, m: [...c.mesh.matrix.elements], photo: c.shot?.size || 0 }, a.position.array, a.color.array, a.normal.array, ...(c.shot ? [c.shot] : []))) })
   out.push(...packed({ type: 'path', all: path.map(p => [p.x, p.y, p.z]), floors: path.map((_, i) => floors[i] ?? floor) })); if (pose) out.push(...packed(pose))
-  if (skins.size) { chunks.forEach((c, id) => c.veiled && out.push(...packed({ type: 'veil', id, n: c.veiled.length }, c.veiled))); skins.forEach(m => out.push(...m.userData.raw)); out.push(...packed({ type: 'finished' })) }
+  if (skins.size) { chunks.forEach((c, id) => c.veiled && out.push(...packed({ type: 'veil', id, n: c.veiled.length }, c.veiled))); skins.forEach(m => out.push(...m.userData.raw)); if (fill) out.push(...fill.userData.raw); out.push(...packed({ type: 'finished' })) }
   const [head, ...rest] = deck.save([...chunks.values()].map(c => [c.h.id, Math.round(c.at)])); if (head.poses.length) out.push(...packed(head, ...rest))
   save(new Blob(['WAKE0001', ...out]), `world-${new Date().toISOString().slice(0, 10)}.wake`)
 }
@@ -440,7 +453,14 @@ async function unpack(f) {
 }
 // a video from this computer, played into the engine as if a phone were filming
 let reel = null
-$('film').onclick = () => $('file').click()
+$('film').onclick = $('emptyFilm').onclick = () => $('file').click(); $('emptyConnect').onclick = () => $('connect').click()
+const tools = on => { $('tools').hidden = !on; $('toolsButton').setAttribute('aria-expanded', on) }
+$('toolsButton').onclick = () => { tools($('tools').hidden); if (!$('tools').hidden) { if (!$('panel').hidden) $('more').click(); $('tools').querySelector('button:not([hidden])').focus({ focusVisible: false }) } }
+$('tools').addEventListener('click', e => { if (e.target.closest('button')) tools(false) })
+addEventListener('pointerdown', e => { if (!e.target.closest?.('#tools,#toolsButton')) tools(false) }, true)
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('tools').hidden) { tools(false); $('toolsButton').focus() } })
+let greeted = false; try { greeted = localStorage.greeted === '1' } catch {}
+const greet = () => { if (greeted) return; greeted = true; try { localStorage.greeted = '1' } catch {} toast('Drag to look around. Scroll to zoom.') }
 $('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; if (f && (!chunks.size || confirm('Opening a video starts a new world. Save this one first if you want to keep it.'))) film(f) }
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const w = [...e.dataTransfer.files].find(f => f.name.endsWith('.wake')); if (w) return unpack(w); const f = [...e.dataTransfer.files].find(f => f.type.startsWith('video/')); if (!f || (replay && mode !== 'computer')) return; if (!chunks.size || confirm('Opening a video starts a new world. Save this one first if you want to keep it.')) film(f) })
 async function film(file) {
@@ -486,6 +506,7 @@ function handle(d, buf, at) {
     case 'finishing': S.finishing = d.f; S.what = d.what; status(); if (d.f == null && !d.ok) toast('That did not work. The world is unchanged.'); break
     case 'skin': (parts ||= []); addSkin(d, buf, at); break
     case 'veil': veil(d.id, new Uint8Array(buf.slice(at, at + d.n))); break
+    case 'fill': addFill(d, buf, at); break
     case 'finished': finishEnd(d); drape(); S.finishing = null; status(); break
     case 'sound': deck.sound(new Uint8Array(buf, at)); break
     case 'tape': deck.load(d, buf, at); for (const [id, t] of d.at) { const c = chunks.get(id); if (c) c.at = t } break
@@ -511,7 +532,7 @@ async function play(url) {
   const me = ++tape
   const root = document.documentElement, repo = root.dataset.repo
   $('models').closest('section').hidden = true; $('reset').hidden = true; $('carve').closest('label').hidden = true
-  if (repo) { $('connect').textContent = 'Get the code'; $('connect').onclick = () => location.href = repo } else $('connect').hidden = true
+  $('connect').textContent = 'Use my phone'; $('connect').onclick = () => location.href = /Android|iPhone|iPad|Mobi/.test(navigator.userAgent) ? 'phone.html' : 'app.html?as=computer'
   const note = t => { $('status').className = 'on'; $('status').lastElementChild.textContent = t }
   S = { model: 'demo', state: 'tracking' }; $('status').className = 'busy'; $('status').lastElementChild.textContent = 'Loading a recorded walk'
   const r = await fetch(url); if (!r.ok) { $('status').className = 'bad'; $('status').lastElementChild.textContent = 'The recorded walk didn’t load. Reload the page to try again.'; return }
@@ -532,7 +553,7 @@ async function play(url) {
   }
   note('End of the walk. Look around.')
 }
-window.wake = { hunch, metre, stroll, maker, strike, deck, skins, unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
+window.wake = { shine, hunch, metre, stroll, maker, strike, deck, skins, unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
 // install as an app
 let offer = null
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; $('install').hidden = false })
@@ -543,7 +564,7 @@ $('install').onclick = async () => { if (!offer) return; const o = offer; offer 
 async function map() {
   const { live, obstacle } = await import('./live.js'), no = await obstacle(); if (no) return no
   mode = 'computer'; $('home').hidden = false
-  models({ fast: 'Fast', small: 'Small', base: 'Base', basehd: 'Base HD' }, 'small')
+  models(WEB, 'small')
   $('pairTitle').textContent = 'Connect your phone'; $('qr').hidden = true
   const steps = html => $('pair').querySelector('ol').innerHTML = html
   steps('<li>Getting a code…</li>'); $('pair').showModal(); $('later').focus(); S = { get: 'Getting the 3D model' }; status()

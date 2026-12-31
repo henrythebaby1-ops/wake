@@ -26,7 +26,7 @@ from .coach import Coach
 from .model import CACHE, MODELS, Model
 
 LONG, SHORT = 640, 480                      # tracking image size
-CONF = {"full": 2.5}                        # least confidence worth showing; 1.6 for the rest
+CONF = {"full": 2.5, "null": 2.5}                        # least confidence worth showing; 1.6 for the rest
 PHI = .78                                   # typical phone main camera: focal length / long side
 LENS = CACHE / "wake-lenses.json"           # focal lengths learned per phone
 FLIP = np.diag([1., -1., -1.])              # camera (y down, z forward) -> world (y up)
@@ -697,7 +697,7 @@ class Engine:
         with self.lock:
             if epoch != self.epoch: return
             veil = [(k.id, np.packbits(grid.knows(k.world()), bitorder="little")) for k in kfs if len(k.shown)] if skin else []
-            self.finished = dict(skin=skin, veil=veil, best=best)
+            self.finished = dict(skin=skin, veil=veil, best=best, fill=grid.fill if skin else None)
         self.emit("finished", self.finished)
 
     def _close_loop(self, kf, fr, feat, f, epoch):
