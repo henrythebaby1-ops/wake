@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { guide, save } from './guide.js'
+import { modeler } from './model.js'
 import { player, soundOf } from './replay.js'
 T.ColorManagement.enabled = false
 const $ = id => document.getElementById(id), replay = document.documentElement.dataset.replay     // set on the website
@@ -16,11 +17,16 @@ const cam = new T.PerspectiveCamera(58, 1, .02, 400), world = new T.Scene(), ove
 const rt = new T.WebGLRenderTarget(4, 4, { depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter })
 rt.depthTexture = new T.DepthTexture(4, 4, T.UnsignedIntType)
 
-const U = { open: { value: 1 }, cut: { value: 1e6 }, soft: { value: 1 }, eye: { value: V() }, ego: { value: V() }, tube: { value: 0 }, px: { value: 1 }, size: { value: 1.1 }, now: { value: 0 }, done: { value: 0 } }
+const U = { open: { value: 1 }, cut: { value: 1e6 }, soft: { value: 1 }, eye: { value: V() }, ego: { value: V() }, tube: { value: 0 }, px: { value: 1 }, size: { value: 1.1 }, now: { value: 0 }, done: { value: 0 }, net: { value: 0 }, cell: { value: .1 } }
+// Scan grid: squares of a fixed size in the world, with a dot where the lines meet. g: place, n: surface normal, px: size of a pixel there
+const GRID = `uniform float net,cell;vec3 grid(vec3 c,vec3 g,vec3 n,float px){
+  float s=cell*exp2(max(0.,ceil(log2(px*16./cell))));vec3 q=abs(fract(g/s+.5)-.5)*s,k=sqrt(max(vec3(0.),1.-n*n)),w=smoothstep(.4,.7,k);q=q/max(k,.3)/px;
+  vec3 on=(1.-smoothstep(.45,1.25,q))*w;float D=99.;if(min(w.x,w.y)>.5)D=min(D,length(q.xy));if(min(w.y,w.z)>.5)D=min(D,length(q.yz));if(min(w.x,w.z)>.5)D=min(D,length(q.xz));
+  vec3 b=mix(mix(c,vec3(dot(c,vec3(.3,.6,.1))),.35),vec3(.16,.36,.98),max(on.x,max(on.y,on.z))*.85);b=mix(b,vec3(.06,.12,.42),1.-smoothstep(2.4,3.2,D));return mix(c,mix(b,vec3(1.),1.-smoothstep(1.1,1.8,D)),net);}`
 // Each point is a small disc lying on its surface. Seen from behind it vanishes, so walls and ceilings never block the view inside.
 // It carries the piece of the keyframe's photo that was seen there, projected back along the camera's rays.
 const cloudVS = `precision highp float;in vec4 position,color,normal;uniform float done;uniform mat4 modelViewMatrix,projectionMatrix,modelMatrix;uniform vec3 eye,ego;
-uniform float px,size,now,open,cut,soft,tube;uniform vec3 lo,ext;uniform float rad,grow,born,reach,ms,photo;uniform vec2 lens,tex;out vec3 c;out vec3 f;out vec2 r;out vec2 uv0;out vec4 du;out float mixed;out float lod;
+uniform float px,size,now,open,cut,soft,tube;uniform vec3 lo,ext;uniform float rad,grow,born,reach,ms,photo;uniform vec2 lens,tex;out vec3 c;out vec3 f;out vec2 r;out vec2 uv0;out vec4 du;out float mixed;out float lod;flat out vec3 wg,wa,wb,wn;flat out float wp;
 void main(){
   vec3 p=lo+position.xyz*ext;vec4 v=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*v;
   vec3 n=normalize(mat3(modelViewMatrix)*normal.xyz),e=-normalize(v.xyz);float face=dot(n,e);
@@ -37,20 +43,21 @@ void main(){
   float R=gl_PointSize*-v.z/(2.*px*sqrt(1.+dot(r,r)));uv0=p.xy/p.z*lens+.5;mat3 back=transpose(mat3(modelViewMatrix))/(ms*ms);
   vec2 g1=-f.xy/f.z;vec3 A=back*vec3(vec2(1.,0.)+r*g1.x,g1.x)*R,B=back*vec3(vec2(0.,1.)+r*g1.y,g1.y)*R;
   du=vec4((A.xy-p.xy*A.z/p.z)/p.z*lens,(B.xy-p.xy*B.z/p.z)/p.z*lens);
+  mat3 W=mat3(modelMatrix);wg=g;wa=W*A;wb=W*B;wn=normalize(W*normal.xyz);wp=-v.z/px;
   lod=log2(max(max(length(du.xy*tex),length(du.zw*tex))*2./gl_PointSize,.01));mixed=photo*t;
   // a patch the camera only saw from the side, or from far away, turns into a smear up close: a small gap looks better
   float graze=abs(dot(normalize(normal.xyz),normalize(p))),wide=gl_PointSize/px;
   if(wide>mix(.025,.16,smoothstep(.1,.45,graze))&&lod<-1.6)gl_Position=vec4(2.,2.,2.,1.);}`
-const cloudFS = `precision highp float;uniform sampler2D shot;uniform vec3 gain;in vec3 c;in vec3 f;in vec2 r;in vec2 uv0;in vec4 du;in float mixed;in float lod;out vec4 o;void main(){vec2 q=(gl_PointCoord*2.-1.)*sqrt(1.+dot(r,r));q.y=-q.y;float d=-dot(f.xy,q)/f.z;vec2 k=uv0+du.xy*q.x+du.zw*q.y;q+=r*d;if(dot(q,q)+d*d>1.)discard;
-  o=vec4(mixed>0.?mix(c,textureLod(shot,clamp(k,.002,.998),lod-.35).rgb*gain,mixed):c,1.);}`
+const cloudFS = `precision highp float;flat in vec3 wg,wa,wb,wn;flat in float wp;${GRID}uniform sampler2D shot;uniform vec3 gain;in vec3 c;in vec3 f;in vec2 r;in vec2 uv0;in vec4 du;in float mixed;in float lod;out vec4 o;void main(){vec2 q=(gl_PointCoord*2.-1.)*sqrt(1.+dot(r,r));q.y=-q.y;float d=-dot(f.xy,q)/f.z;vec2 k=uv0+du.xy*q.x+du.zw*q.y;vec3 G=wg+wa*q.x+wb*q.y;q+=r*d;if(dot(q,q)+d*d>1.)discard;
+  o=vec4(mixed>0.?mix(c,textureLod(shot,clamp(k,.002,.998),lod-.35).rgb*gain,mixed):c,1.);if(net>0.)o.rgb=grid(o.rgb,G,wn,wp);}`
 
 // The finished world: one continuous surface, in patches that each carry one photo
 const skinVS = `precision highp float;in vec4 position,color;uniform mat4 modelViewMatrix,projectionMatrix,modelMatrix;uniform vec3 lo,ext;out vec3 p;out vec3 g;out vec4 d;
 void main(){p=lo+position.xyz*ext;d=color;g=(modelMatrix*vec4(p,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`
-const skinFS = `precision highp float;uniform sampler2D shot;uniform vec3 gain,eye,ego;uniform vec2 lens;uniform float cut,soft,tube,photo,done;in vec3 p;in vec3 g;in vec4 d;out vec4 o;
+const skinFS = `precision highp float;${GRID}uniform float px;uniform sampler2D shot;uniform vec3 gain,eye,ego;uniform vec2 lens;uniform float cut,soft,tube,photo,done;in vec3 p;in vec3 g;in vec4 d;out vec4 o;
 void main(){if(d.a<-.012)discard;vec3 l=ego-eye;float k=dot(g-eye,l)/dot(l,l),s=done*(1.-smoothstep(cut,cut+soft,g.y));if(tube>0.&&k<.9)s*=smoothstep(tube*.5,tube,length(g-eye-l*clamp(k,0.,1.))/(.4+.6*max(k,0.)));
   if(s<1.){vec2 q=floor(gl_FragCoord.xy);if(s<=fract(52.9829189*fract(dot(q,vec2(.06711056,.00583715))))+.001)discard;}
-  o=vec4(clamp(texture(shot,p.xy/p.z*lens+.5).rgb*gain+d.rgb*127./255.,0.,1.),1.);}`
+  o=vec4(clamp(texture(shot,p.xy/p.z*lens+.5).rgb*gain+d.rgb*127./255.,0.,1.),1.);if(net>0.)o.rgb=grid(o.rgb,g,normalize(cross(dFdx(g),dFdy(g))),length(g-eye)/px);}`
 
 // Shading from depth alone: darkens creases, closes hairline gaps, fades into the sky
 const post = new T.ShaderMaterial({
@@ -100,7 +107,7 @@ let unit = 1, path = [], floors = [], floor = -1.4, chunks = new Map(), poses = 
 const egoP = V(), egoQ = new T.Quaternion(), fwd = V()
 const flip = new T.Matrix4().makeScale(1, -1, -1)     // camera axes: y down, z forward -> three's y up, z back
 function clear() {
-  way.clear(); deck.clear(); newest = null; strip(); veils = null; $('finish').hidden = true
+  stroll.forget(); way.clear(); deck.clear(); newest = null; strip(); veils = null; $('finish').hidden = true
   chunks.forEach(drop)
   chunks.clear(); path = []; floors = []; poses = []; pose = null; hasEgo = false; ego.visible = foot.visible = false; total = 0; floor = -1.4; drawTrail()
 }
@@ -212,7 +219,7 @@ function reveal() {        // while replaying, only what the phone had seen by t
   if (!deck.re.on) return; const T1 = deck.re.T; if (Math.min(path.length, deck.steps(T1)) !== steps) drawTrail()
   chunks.forEach(c => { const seen = c.at <= T1; if (seen && !c.seen && deck.re.going && !calm) c.mesh.material.uniforms.born.value = U.now.value; c.seen = seen })
 }
-const HOME = { chase: [.5, 3.4], top: [1.45, 9], free: [null, null], eyes: [0, null] }
+const HOME = { chase: [.5, 3.4], top: [1.45, 9], free: [null, null], eyes: [0, null], walk: [null, null] }
 // radio buttons: one tab stop per group, arrow keys move the choice
 function tick(b, on) { b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1 }
 for (const group of [$('modes'), $('models')]) group.addEventListener('keydown', e => {
@@ -221,6 +228,7 @@ for (const group of [$('modes'), $('models')]) group.addEventListener('keydown',
 })
 function setMode(m) {
   if (m === 'free' && rig.mode !== 'free') { rig.goal.copy(rig.mode === 'eyes' ? egoP : rig.target); if (rig.mode === 'eyes') rig.pitchTo = .3 }
+  if (m === 'walk' && rig.mode !== 'walk') stroll.enter(); if (m !== 'walk') document.exitPointerLock?.(); document.body.classList.toggle('walking', m === 'walk'); $('cross').hidden = m !== 'walk'
   rig.mode = m; rig.off = 0; rig.lookY = rig.lookP = 0
   const [p, d] = HOME[m]; if (p !== null && m !== 'eyes') rig.pitchTo = p; if (d) rig.distTo = d * unit
   for (const b of $('modes').children) tick(b, b.dataset.mode === m); behind(false)
@@ -232,20 +240,22 @@ let held = new Set(), dragging = 0
 function drive(dt) {
   if (hasEgo) { fwd.set(0, 0, -1).applyQuaternion(egoQ); if (Math.hypot(fwd.x, fwd.z) > .25) rig.head = near(rig.head, rig.head + (near(rig.head, Math.atan2(-fwd.x, -fwd.z)) - rig.head) * (1 - Math.exp(-dt * 2.6))) }
   const mv = V((held.has('d') ? 1 : 0) - (held.has('a') ? 1 : 0), (held.has('e') ? 1 : 0) - (held.has('q') ? 1 : 0), (held.has('s') ? 1 : 0) - (held.has('w') ? 1 : 0))
+  if (rig.mode === 'walk') { stroll.step(dt); mv.set(0, 0, 0) }
   if (mv.lengthSq()) { if (rig.mode !== 'free') setMode('free'); rig.goal.add(mv.applyAxisAngle(up, rig.yaw).multiplyScalar(dt * (held.has('shift') ? 3 : 1.1) * Math.max(rig.dist, unit))) }
   const x = (held.has('arrowright') ? 1 : 0) - (held.has('arrowleft') ? 1 : 0), y = (held.has('arrowdown') ? 1 : 0) - (held.has('arrowup') ? 1 : 0), z = (held.has('-') || held.has('_') ? 1 : 0) - (held.has('+') || held.has('=') ? 1 : 0)
-  if (x || y) look(-x * dt * 420, -y * dt * 300); if (z) zoom(Math.exp(z * dt * 1.4))
+  if ((x || y) && rig.mode !== 'walk') look(-x * dt * 420, -y * dt * 300); if (z) zoom(Math.exp(z * dt * 1.4))
   if (rig.mode !== 'free') { rig.goal.copy(egoP); if (rig.mode === 'chase' || rig.mode === 'top') rig.yawTo = rig.head + rig.off }
   const k = 1 - Math.exp(-dt * (dragging ? 30 : 7)), kt = 1 - Math.exp(-dt * 9)
   rig.yaw += (near(rig.yaw, rig.yawTo) - rig.yaw) * k; rig.pitch += (rig.pitchTo - rig.pitch) * k; rig.dist += (rig.distTo - rig.dist) * kt; rig.target.lerp(rig.goal, kt)
-  rig.eyes += ((rig.mode === 'eyes' ? 1 : 0) - rig.eyes) * (1 - Math.exp(-dt * 6)); if (Math.abs(rig.eyes - Math.round(rig.eyes)) < .002) rig.eyes = Math.round(rig.eyes)
+  rig.eyes += ((rig.mode === 'eyes' || rig.mode === 'walk' ? 1 : 0) - rig.eyes) * (1 - Math.exp(-dt * 6)); if (Math.abs(rig.eyes - Math.round(rig.eyes)) < .002) rig.eyes = Math.round(rig.eyes)
   const cp = Math.cos(rig.pitch); rp.set(Math.sin(rig.yaw) * cp, Math.sin(rig.pitch), Math.cos(rig.yaw) * cp).multiplyScalar(rig.dist).add(rig.target)
   rq.setFromRotationMatrix(m4.lookAt(rp, rig.target, up))
   rig.ly = (rig.ly || 0) + (rig.lookY - (rig.ly || 0)) * k; rig.lp = (rig.lp || 0) + (rig.lookP - (rig.lp || 0)) * k
   eyeP.copy(egoP); E.setFromQuaternion(egoQ); const lean = Math.exp(-3 * Math.abs(rig.ly)); eyeQ.setFromEuler(E.set(E.x * lean + rig.lp, E.y + rig.ly, E.z * lean))
+  if (rig.mode === 'walk') { eyeP.copy(stroll.p); eyeP.y += stroll.bob; eyeQ.setFromEuler(E.set(stroll.pitch, stroll.yaw, 0)) }
   const e = rig.eyes * rig.eyes * (3 - 2 * rig.eyes); cam.position.lerpVectors(rp, eyeP, e); cam.quaternion.slerpQuaternions(rq, eyeQ, e)
-  const want = pose ? clamp(2 * Math.atan(pose.h / 2 / pose.f) * 57.3, 40, 90) : 58; cam.fov = 58 + (want - 58) * e
-  ego.visible = foot.visible = hasEgo && rig.eyes < .6; trail.visible = steps > 1 && (rig.eyes < .6 || Math.abs(rig.ly) > 1)
+  const want = rig.mode === 'walk' ? 70 : pose ? clamp(2 * Math.atan(pose.h / 2 / pose.f) * 57.3, 40, 90) : 58; cam.fov = 58 + (want - 58) * e
+  ego.visible = foot.visible = hasEgo && (rig.eyes < .6 || (rig.mode === 'walk' && egoP.distanceTo(stroll.p) > .8 * metre())); trail.visible = steps > 1 && (rig.eyes < .6 || rig.mode === 'walk' || Math.abs(rig.ly) > 1)
   lens.material.opacity = edges.material.opacity = 1 - e
 }
 
@@ -259,21 +269,60 @@ canvas.addEventListener('pointermove', e => {
   look(dx, dy)
 })
 function look(dx, dy) {
-  const s = .0052
+  const s = .0052; if (rig.mode === 'walk') return stroll.look(dx, dy)
   if (rig.mode === 'eyes') { rig.lookY += dx * s * .7; rig.lookP = clamp(rig.lookP + dy * s * .7, -1.3, 1.3) }
   else { if (rig.mode === 'free') rig.yawTo = near(rig.yaw, rig.yawTo) - dx * s; else rig.off -= dx * s; rig.pitchTo = clamp(rig.pitchTo + dy * s, -1.2, 1.54) }
 }
 for (const n of ['pointerup', 'pointercancel']) canvas.addEventListener(n, e => { ptr.delete(e.pointerId); dragging = ptr.size; pinch = 0 })
-const zoom = f => { if (rig.mode === 'eyes') { setMode('chase'); rig.dist = .3 * unit } rig.distTo = clamp(rig.distTo * f, .15 * unit, 80 * unit) }
+const zoom = f => { if (rig.mode === 'walk') return; if (rig.mode === 'eyes') { setMode('chase'); rig.dist = .3 * unit } rig.distTo = clamp(rig.distTo * f, .15 * unit, 80 * unit) }
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(clamp(e.deltaY, -80, 80) * (e.ctrlKey ? .012 : .0022))) }, { passive: false })
 canvas.addEventListener('contextmenu', e => e.preventDefault())
+// Walking through the world as in a game: feet on the scanned floor, and walls stop you
+const stroll = {
+  p: V(), yaw: 0, pitch: 0, bob: 0, up: 0, fall: 0, walls: new Map(), done: new Set(), far: 0,
+  key: (x, z) => Math.round(x / (.12 * metre())) * 100003 + Math.round(z / (.12 * metre())),
+  ground(x, z) { let b = 1e9, y = null; path.forEach((q, i) => { const d = (q.x - x) ** 2 + (q.z - z) ** 2; if (d < b) { b = d; y = q.y + (floors[i] ?? floor) } }); this.far = Math.sqrt(b) / metre(); return y ?? floor },
+  learn() {                                                               // which spots are filled between knee and shoulder
+    let n = 0; const p = V(); chunks.forEach((c, id) => {
+      if (this.done.has(id) || n > 3) return; this.done.add(id); n++; const a = c.mesh.geometry.attributes.position.array, u = c.mesh.material.uniforms, step = Math.max(1, Math.floor(c.n / 6000)), y0 = c.mesh.matrix.elements[13] + (floors[id] ?? floor)
+      for (let i = 0; i < c.n; i += step) { if (!a[i * 4 + 3]) continue; p.set(a[i * 4], a[i * 4 + 1], a[i * 4 + 2]).divideScalar(65535).multiply(u.ext.value).add(u.lo.value).applyMatrix4(c.mesh.matrix); const h = (p.y - y0) / metre(); if (h > .35 && h < 1.4) { const k = this.key(p.x, p.z); this.walls.set(k, (this.walls.get(k) || 0) + 1) } }
+    })
+  },
+  shut(x, z) { const r = .2 * metre(); let n = 0; for (const [a, b] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) if ((this.walls.get(this.key(x + a, z + b)) || 0) > 5) n++; return n },
+  forget() { this.walls.clear(); this.done.clear() },
+  enter() { const q = hasEgo ? egoP : path.at(-1) || egoP; this.p.copy(q); E.setFromQuaternion(egoQ); this.yaw = E.y; this.pitch = 0; this.up = this.fall = 0; this.forget(); this.p.y = this.ground(q.x, q.z) + 1.6 * metre(); toast('W A S D or arrow keys to walk. Click to look with the mouse, Esc to let go.') },
+  look(dx, dy) { this.yaw -= dx * .003; this.pitch = clamp(this.pitch - dy * .003, -1.45, 1.45) },
+  jump() { if (!this.up) this.fall = 3.4 },
+  step(dt) {
+    this.learn(); const on = (...k) => k.some(k => held.has(k)) ? 1 : 0, side = on('d', 'arrowright') - on('a', 'arrowleft'), ahead = on('w', 'arrowup') - on('s', 'arrowdown'), l = Math.hypot(side, ahead)
+    const v = (held.has('shift') ? 3.6 : 1.7) * metre() * dt * Math.min(l, 1), goal = V(side, 0, -ahead); this.v = this.v || V(); if (l) goal.normalize().applyAxisAngle(up, this.yaw).multiplyScalar(v); this.v.lerp(goal, 1 - Math.exp(-dt * 12))
+    if (this.v.lengthSq() > 1e-12) { const now = this.shut(this.p.x, this.p.z), was = (this.ground(this.p.x, this.p.z), this.far); for (const a of ['x', 'z']) { const q = this.p.clone(); q[a] += this.v[a]; this.ground(q.x, q.z); if (this.shut(q.x, q.z) <= now && (this.far < 6 || this.far < was)) this.p[a] = q[a] } }     // one axis at a time, so you slide along walls
+    this.fall -= 9.8 * dt; this.up = Math.max(0, this.up + this.fall * dt); if (!this.up) this.fall = Math.max(this.fall, 0)
+    const y = this.ground(this.p.x, this.p.z) + (1.6 + this.up) * metre(); this.p.y += (y - this.p.y) * (1 - Math.exp(-dt * (this.up ? 40 : 10))); this.t = (this.t || 0) + dt * l * (held.has('shift') ? 12 : 8); this.bob = calm || this.up ? 0 : Math.sin(this.t) * .018 * metre() * Math.min(l, 1)
+  }
+}
+canvas.addEventListener('click', () => { if (rig.mode === 'walk' && !document.pointerLockElement && !scanning) try { canvas.requestPointerLock()?.catch?.(() => {}) } catch {} })       // where the browser won't, dragging looks around
+addEventListener('mousemove', e => { if (document.pointerLockElement === canvas && !ptr.size) look(e.movementX, e.movementY) })
+// Scan: the grid on every surface, and a click turns the thing under it into a model
+let scanning = false, press = null
+const maker = modeler({ chunks, get unit() { return metre() }, toast: m => toast(m), save })
+$('scan').onclick = () => { scanning = !scanning; $('scan').setAttribute('aria-pressed', scanning); document.body.classList.toggle('scanning', scanning); if (scanning) { document.exitPointerLock?.(); toast(chunks.size ? 'Click an object to turn it into a model you can change.' : 'Connect your phone and film something first.') } }
+canvas.addEventListener('pointerdown', e => { press = [e.clientX, e.clientY] })
+canvas.addEventListener('click', e => { if (!scanning || !press || Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 5) return; const t = strike(e.clientX, e.clientY); if (!t) return toast('Nothing scanned there. Click on an object.'); if (t.y - stroll.ground(t.x, t.z) < .07 * metre()) return toast('That’s the floor. Click on something standing on it.'); toast('Making the model'); setTimeout(() => { maker.open(t) && toast('') }, 30) })
+/** The scanned surface under the pointer. */
+function strike(x, y) {
+  const m = V(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2, .5).unproject(cam).sub(cam.position).normalize(), p = V(), n = V(), o = cam.position; let best = null, score = 1e9
+  chunks.forEach(c => { if (!c.mesh.visible || rp.copy(c.ball.center).sub(o).cross(m).length() > c.ball.radius) return; const g = c.mesh.geometry.attributes, a = g.position.array, b = g.normal.array, u = c.mesh.material.uniforms; for (let i = 0; i < c.n; i += 3) { if (!a[i * 4 + 3]) continue; p.set(a[i * 4], a[i * 4 + 1], a[i * 4 + 2]).divideScalar(65535).multiply(u.ext.value).add(u.lo.value).applyMatrix4(c.mesh.matrix).sub(o); const t = p.dot(m); if (t < .05 * unit || t > score) continue; if (p.addScaledVector(m, -t).length() / t > .012) continue; if (n.set(b[i * 4], b[i * 4 + 1], b[i * 4 + 2]).transformDirection(c.mesh.matrix).dot(m) > -.05) continue; score = t } })
+  if (score < 1e9) best = o.clone().addScaledVector(m, score); return best
+}
 canvas.addEventListener('dblclick', e => {       // orbit the clicked surface
+  if (scanning || rig.mode === 'walk') return
   const m = V(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2, .5).unproject(cam).sub(cam.position).normalize(), p = V(), o = cam.position; let best = null, score = .02
   chunks.forEach(c => { if (!c.mesh.visible) return; const a = c.mesh.geometry.attributes.position, u = c.mesh.material.uniforms; for (let i = 0; i < c.n; i += 7) { if (!a.array[i * 4 + 3]) continue; p.set(a.array[i * 4], a.array[i * 4 + 1], a.array[i * 4 + 2]).divideScalar(65535).multiply(u.ext.value).add(u.lo.value).applyMatrix4(c.mesh.matrix).sub(o); const t = p.dot(m); if (t < .05) continue; const s = p.addScaledVector(m, -t).length() / t + t / unit * .0006; if (s < score) { score = s; best = t } } })
   if (best) { setMode('free'); rig.goal.copy(o).addScaledVector(m, best); rig.distTo = Math.max(best * .6, .4 * unit) }
 })
 const typing = e => e.target.closest?.('input,dialog') || e.metaKey || e.ctrlKey || e.altKey
-addEventListener('keydown', e => { if (typing(e)) return; const k = e.key.toLowerCase(); if (k.startsWith('arrow')) { if (e.target.closest?.('[role=radiogroup],#panel')) return; e.preventDefault() } if (k === 'b' && !e.repeat) behind(!rig.behind); if (k === 'm' && !e.repeat) $('sound').click(); if (k === ' ' && deck.re.on && !e.target.closest?.('button')) { e.preventDefault(); deck.go(!deck.re.going) } const i = '1234'.indexOf(k); if (i >= 0) setMode(['chase', 'eyes', 'top', 'free'][i]); held.add(k) })
+addEventListener('keydown', e => { if (typing(e)) return; const k = e.key.toLowerCase(); if (k.startsWith('arrow')) { if (e.target.closest?.('[role=radiogroup],#panel')) return; e.preventDefault() } if (k === 'b' && !e.repeat) behind(!rig.behind); if (k === 'm' && !e.repeat) $('sound').click(); if (k === ' ' && deck.re.on && !e.target.closest?.('button')) { e.preventDefault(); deck.go(!deck.re.going) } const i = '12345'.indexOf(k); if (i >= 0) setMode(['chase', 'eyes', 'top', 'free', 'walk'][i]); if (k === 'g' && !e.repeat) $('scan').click(); if (k === ' ' && rig.mode === 'walk' && !e.target.closest?.('button')) { e.preventDefault(); stroll.jump() } held.add(k) })
 addEventListener('keyup', e => held.delete(e.key.toLowerCase())); addEventListener('blur', () => held.clear())
 
 // ---------------------------------------------------------------- 60 fps: trade detail for smoothness, never the reverse
@@ -308,8 +357,9 @@ function detail() {
   list.sort((a, b) => a.d - b.d)                             // nearest first: hidden surface is skipped early
   for (const c of list) { c.mesh.renderOrder = i++; const f = c.f * k, n = Math.ceil(c.n * f); c.mesh.geometry.setDrawRange(0, n); c.mesh.material.uniforms.grow.value = Math.min(4.5, 1 / Math.sqrt(f)); gov.drawn += n; if (c.fade) { const u = c.mesh.material.uniforms.photo; u.value = Math.min(1, (U.now.value - c.fade) * 3); if (u.value === 1) c.fade = 0 } }
 }
+const metre = () => path.length > 2 ? clamp(-floor / 1.45, .3, 4) : unit
 const way = guide({
-  over, cam, get chunks() { return chunks }, get path() { return path }, get floors() { return floors }, get floor() { return floor }, get unit() { return path.length > 2 ? clamp(-floor / 1.45, .3, 4) : unit },      // one metre, judging by how high a phone is held
+  over, cam, get chunks() { return chunks }, get path() { return path }, get floors() { return floors }, get floor() { return floor }, get unit() { return metre() },      // one metre, judging by how high a phone is held
   me: () => ({ p: hasEgo ? egoP : path.at(-1) || egoP, q: egoQ }), inside: () => rig.eyes > .5, dark: () => dark.matches, toast: m => toast(m), tell: g => deck.re.on || send({ do: 'guide', guide: g })
 })
 let last = performance.now()
@@ -319,6 +369,7 @@ function frame(now) {
   U.done.value = calm ? +finished : clamp(U.done.value + (finished ? dt : -dt) * 1.6, 0, 1); deck.frame(); reveal(); glide(now, dt); drive(dt); rp.copy(egoP).sub(cam.position); { const far = rp.length() / unit; deck.aim(far < .3 ? 0 : clamp(rp.normalize().dot(fwd.set(1, 0, 0).applyQuaternion(cam.quaternion)) * .8, -.8, .8), far) } way.frame(now, dt, calm)
   cam.near = .02 * unit; cam.far = 120 * unit; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); detail()
   const pu = post.uniforms; pu.nf.value.set(cam.near, cam.far); pu.far.value = 90 * unit; pu.tilt.value.set(cam.fov / 57.3, Math.asin(clamp(fwd.set(0, 0, -1).applyQuaternion(cam.quaternion).y, -1, 1)))
+  U.net.value = calm ? +scanning : clamp(U.net.value + (scanning ? dt : -dt) * 4, 0, 1); U.cell.value = .1 * metre()
   U.eye.value.copy(cam.position); U.ego.value.copy(rig.mode === 'free' ? rig.target : egoP); U.soft.value = .12 * unit
   const inside = hasEgo && U.open.value && rig.eyes < .5, y = U.ego.value.y + .4 * unit
   rig.lid = (rig.lid ?? 6) + ((inside && cam.position.y > y ? 0 : 6) - (rig.lid ?? 6)) * (1 - Math.exp(-dt * 6)); U.cut.value = rig.lid > 5.9 ? 1e6 : y + rig.lid * unit
@@ -479,7 +530,7 @@ async function play(url) {
   }
   note('End of the walk. Look around.')
 }
-window.wake = { deck, skins, unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
+window.wake = { metre, stroll, maker, strike, deck, skins, unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
 // install as an app
 let offer = null
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; $('install').hidden = false })

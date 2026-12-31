@@ -22,6 +22,7 @@ import numpy as np
 import psutil
 
 from . import fuse
+from .coach import Coach
 from .model import CACHE, MODELS, Model
 
 LONG, SHORT = 640, 480                      # tracking image size
@@ -147,7 +148,7 @@ class Engine:
         self.carve = True
         self.proc = psutil.Process()
         self.times, self.ttimes, self.arrive = deque(maxlen=20), deque(maxlen=40), deque(maxlen=60)
-        self.epoch, self.recall, self.used = 0, None, None
+        self.epoch, self.recall, self.used = 0, None, None; self.coach = Coach(self)
         self.reset()
         self.running = True
         if not threads: return                                      # the browser version calls each part itself
@@ -166,9 +167,9 @@ class Engine:
             self.kfs, self.ref, self.portrait = [], None, None
             self.phi, self.turns, self.device, self.track, self.latest, self.request = None, [], None, None, None, False
             self.state, self.lost, self.path = "waiting", 0, []
-            self.recent = deque(maxlen=60); self.tried = set()     # the last few seconds of video, to catch up from
+            self.recent = deque(maxlen=110); self.tried = set()     # the last few seconds of video, to catch up from
             self.loops, self.last_loop, self.spin, self.misses, self.sharp, self.points = 0, -99, 0, 0, 0., 0; self.recall = None; self.finished, self.done_at, self.asked = None, 0, False; self.best, self.fine = False, {}
-        self.emit("reset", {})
+        self.coach.clear(); self.emit("reset", {})
 
     def set_model(self, key):
         if key in MODELS: self.want = key
@@ -213,6 +214,7 @@ class Engine:
             if self.portrait is None: self.portrait = bgr.shape[0] > bgr.shape[1]
             fr = Frame(bgr, self.portrait, item[1], item[0])
             self._track(fr)
+            self.coach.frame(fr, self.P if fr.T is not None else None)
         except cv2.error:
             self.lost += 1; return
         if epoch != self.epoch: return
@@ -289,7 +291,7 @@ class Engine:
             disp = np.median(np.linalg.norm(tr["px"] - tr["start"], axis=1)); left = len(tr["px"]) / max(tr["n0"], 1)
             self.request = bool(disp > .055 * LONG or left < .6)
             fr.T, fr.ref, fr.n, fr.left, fr.turn = tr["T"], ref, len(tr["px"]), left, angle(tr["T"][:3, :3])
-            P = rigid(ref.M @ np.linalg.inv(tr["T"]))
+            P = self.P = rigid(ref.M @ np.linalg.inv(tr["T"]))
         self.emit("pose", dict(m=P, f=float(f), w=W, h=H, t=fr.meta.get("t")))
 
     # ---------------------------------------------------------------- mapper
@@ -326,7 +328,7 @@ class Engine:
     def _catch_up(self, fr):
         """After losing track, continue from just after the last keyframe instead of from now."""
         ref = self.ref; gap = [g for g in list(self.recent) if g.time > ref.time + .1]
-        for ahead in (.5, .25, 1.):
+        for ahead in (.5, .25, .12, .8, 1.2):
             near = min(gap, key=lambda g: abs(g.time - ref.time - ahead), default=None)
             if near is not None and near.time not in self.tried and near.time < fr.time:
                 self.tried.add(near.time); return near
@@ -450,6 +452,12 @@ class Engine:
     def _fits(self, res, inliers=.5, fit=.45, conf=.8):
         return bool(res) and res["inliers"] > inliers and res["fit"] > fit and res["cmed"] > CONF.get(self.model.key, 1.6) * conf
 
+    def _next_to(self, res, ref, fr):
+        """A weaker match will do for a picture taken a moment after the keyframe: the camera cannot have gone far."""
+        if not res or fr.time - ref.time > 1.4: return False
+        T = np.linalg.inv(res["T"]); far = np.linalg.norm(T[:3, 3]) / max(float(np.median(ref.pts[..., 2][ref.ok])) if ref.ok.any() else 1., 1e-6)
+        return res["inliers"] > .28 and res["fit"] > .85 and res["agree"] > .4 and res["cmed"] > CONF.get(self.model.key, 1.6) * .75 and angle(T[:3, :3]) < 45 and far < .5
+
     def _gravity(self, meta):
         try:
             up = np.asarray(meta.get("up"), float); n = float(np.linalg.norm(up)); assert up.shape == (3,) and .3 < n < 100
@@ -479,7 +487,7 @@ class Engine:
         ref = self.ref; track = fr.T if fr.ref is ref and fr.n >= 35 else None
         res = self._pair(ref, feat, f, track)
         if track is not None and res and res["agree"] < .5: track = None; res = self._pair(ref, feat, f)
-        if not self._fits(res):
+        if not self._fits(res) and not self._next_to(res, ref, fr):
             # maybe the camera looks at some earlier part of the world
             for kf, *_ in self._similar(fr, [k for k in self.kfs if k is not ref], 2):
                 res = self._pair(kf, feat, f); track = None
@@ -512,6 +520,7 @@ class Engine:
         foot = z / fm; gap = np.maximum(abs(cv2.Sobel(z, cv2.CV_32F, 1, 0, ksize=1)), abs(cv2.Sobel(z, cv2.CV_32F, 0, 1, ksize=1))) / 2
         coarse = np.sqrt(foot * np.clip(cv2.blur(gap, (5, 5)), foot, foot * 12))      # detail a point carries: worse when far or seen at a slant
         rgb = fr.rgb(w, h).astype(np.float32); kf.gain = np.ones(3, np.float32)
+        kf.tint = rgb[4::9, 4::9].astype(np.uint8)
         good = good & (cv2.blur(gap, (5, 5)) < foot * 9)                              # surface seen edge-on would only smear; a later view fills it
         new = good & ~self._cover(kf, good, z, sure, fm, coarse, rgb)
         new = cv2.morphologyEx(new.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0      # no stray slivers
@@ -606,6 +615,8 @@ class Engine:
         """Recognise earlier places in the background so mapping never waits for it."""
         while self.running:
             job, self.recall = self.recall, None
+            try: self.coach.survey()
+            except Exception: traceback.print_exc()
             if job is None:
                 if self.due():
                     try:

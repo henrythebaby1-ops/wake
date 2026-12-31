@@ -96,3 +96,10 @@ ol{padding-left:20px;color:var(--soft);display:grid;gap:7px;margin-bottom:18px}o
 @media(forced-colors:active){[aria-checked=true],[aria-pressed=true]{outline:3px solid Highlight}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 .row small{display:block;color:var(--soft);font-size:12.5px;line-height:1.35;margin-top:2px;max-width:30ch}
+#scan[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}.scanning #view{cursor:crosshair}
+#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;margin:-4px 0 0 -4px;border-radius:50%;background:#fff;box-shadow:0 0 0 1.5px #0009;pointer-events:none}
+#modeler{width:calc(100% - 40px);height:calc(100% - 40px);max-width:none;max-height:none;padding:0;overflow:hidden}#modeler[open]{display:grid;grid-template-columns:1fr 300px;gap:0;align-items:stretch}
+#modelView{width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:none}#modelView:focus-visible{outline:3px solid var(--blue);outline-offset:-3px}
+#modeler .side{overflow:auto;gap:14px;display:flex;flex-direction:column;padding:24px}#modeler .side p{color:var(--soft)}#modeler label:not(.row){display:grid;gap:6px}#modeler input[type=range]{width:100%;accent-color:var(--blue)}#modeler select{font:inherit;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--press);color:inherit;padding:0 12px}#modeler button:disabled{opacity:.45;cursor:default}
+@media(max-width:700px){#modeler[open]{grid-template-columns:1fr;grid-template-rows:1fr auto}#modeler .side{max-height:48vh}}
+@media(max-width:1000px){.dock{flex-wrap:wrap;justify-content:center;width:calc(100% - 24px)}}

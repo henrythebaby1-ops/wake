@@ -25,6 +25,13 @@ button{font:inherit;font-weight:600;width:100%;min-height:56px;border:0;border-r
 .live button{background:#0f1112cc;color:#f4f5f6;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);width:auto;align-self:center;padding:0 34px}
 #pairing label{display:block;font-weight:500;margin-bottom:8px}#code{font:600 26px/1 ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;width:100%;height:60px;border-radius:18px;border:1px solid #ffffff38;background:#1c1f21;color:inherit;padding:0 18px;-webkit-user-select:text;user-select:text}#pairing p{color:#b4b9be;margin:8px 0 12px}#code::placeholder{color:#8b9197}
 #aim{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}.quiet{background:none;color:#f4f5f6;border:1px solid #ffffff38}.live .quiet{display:none}#dark{position:fixed;inset:0;background:#000;color:#7c8187;display:grid;place-items:center;z-index:5}#dark p{margin:0;text-align:center;transition:translate 4s}#dark b{display:block;color:#a5abb2;font-weight:600;font-size:22px}.pairs{display:grid;grid-template-columns:1fr 1fr;gap:10px}.live .pairs,.live #withSound{display:none}#withSound{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:48px}#withSound b{display:block;font-weight:500;color:#f4f5f6}#withSound span{color:#b4b9be}#withSound input{width:26px;height:26px;accent-color:#6f97ff}.run{display:flex;gap:10px;justify-content:center}.run #go{flex:1}.live .run #go{flex:none}#mute[aria-pressed=true]{background:#f4f5f6;color:#0f1112}#half{display:block;text-align:center;color:#b4b9be;padding:4px}.live #half{display:none}
+#hud{flex-direction:column;align-items:center;gap:10px}#pace{width:min(220px,60vw);display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;font-size:13px;background:#0f1112cc;border-radius:12px;padding:5px 12px;color:#d5d9dc}
+#pace div{position:relative;height:6px;border-radius:3px;background:linear-gradient(90deg,#7c8187 0 15%,#2fc272 15% 68%,#ffb02e 68% 80%,#ff6047 80%)}#pace b{position:absolute;top:-4px;width:6px;height:14px;margin-left:-3px;border-radius:3px;background:#fff;box-shadow:0 0 0 2px #0f1112;transition:left .25s}
+#ring,.live #ring{position:absolute;left:12px;top:max(16px,env(safe-area-inset-top));margin-top:96px;width:116px;min-height:0;padding:0;background:none;color:#fff;backdrop-filter:none;-webkit-backdrop-filter:none;border-radius:58px}#ring canvas{width:116px;height:116px;display:block}#ring span{display:inline-block;margin-top:4px;font-size:13px;font-weight:500;background:#0f1112cc;border-radius:10px;padding:2px 9px;white-space:nowrap}
+.live #ring.big{left:0;right:0;margin-left:auto;margin-right:auto;width:min(82vw,52vh)}#ring.big canvas{width:min(82vw,52vh);height:min(82vw,52vh)}
+.gap #say{background:#ffb02e;color:#17191c;font-size:19px}.gap #say i{display:none}.warn #say{background:#ff6047;color:#17191c;font-size:21px}.warn #say i{display:none}#tips[aria-pressed=false]{color:#a5abb2}.run{flex-wrap:wrap}.live .run button{padding:0 24px}
+#left{background:#1c1f21;border-radius:18px;padding:14px 18px;margin:0 0 14px}#left b{display:block;margin-bottom:4px}#left ul{display:block!important;margin:0}#left li{padding:5px 0;border:0}
+@media(prefers-reduced-motion:reduce){#pace b{transition:none}}
 .guided #say{background:#2f62e6;font-size:19px}.guided #say i{display:none}
 button:active{transform:scale(.98)}:focus-visible{outline:3px solid #6f97ff;outline-offset:3px}
 @media(max-height:800px){#intro img{display:none!important}h1{font-size:30px}li{padding:6px 0}}@media(max-height:740px){#intro ul{display:none}}
@@ -33,7 +40,8 @@ button:active{transform:scale(.98)}:focus-visible{outline:3px solid #6f97ff;outl
 <video id="cam" aria-label="Camera picture" playsinline muted autoplay></video>
 <canvas id="aim" aria-hidden="true"></canvas>
 <main>
-  <div id="hud" hidden role="status"><div id="say"><i></i><span></span></div></div>
+  <div id="hud" hidden><div id="say" role="status"><i></i><span></span></div><div id="pace" hidden role="img" aria-label="Pace"><span>Slow</span><div><b></b></div><span>Fast</span></div></div>
+  <button id="ring" hidden><canvas aria-hidden="true"></canvas><span></span></button>
   <section id="intro">
     <img src="web/logo.svg" alt="" width="64" height="64" style="display:block;margin-bottom:18px">
     <h1>Your camera builds the world on your computer</h1>
@@ -43,10 +51,11 @@ button:active{transform:scale(.98)}:focus-visible{outline:3px solid #6f97ff;outl
       <li><b>Keep the phone steady</b> and the room well lit.</li>
     </ul>
     <div id="pairing" hidden><label for="code">Code from your computer</label><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD 2345"><p>On your computer, open this site and choose <b>I’m on a computer</b>. It shows the code.</p></div>
+    <div id="left" hidden></div>
     <p id="err" role="alert" hidden style="color:#ff8d78;margin:0 0 12px"></p>
   </section>
   <label id="withSound"><span><b>Send sound too</b>Heard live and in the replay</span><input type="checkbox" id="mic" checked></label>
-  <div class="run"><button id="go">Start</button><button id="mute" aria-pressed="false" hidden>Mute</button></div>
+  <div class="run"><button id="go">Start</button><button id="mute" aria-pressed="false" hidden>Mute</button><button id="tips" aria-pressed="true" hidden>Tips on</button></div>
   <div class="pairs"><button id="sleep" class="quiet">Sleep</button><button id="pick" class="quiet">Gallery video</button></div>
   <a id="half" href="half.html">Half Awake: make a view by turning</a>
   <input type="file" id="file" accept="video/*" hidden>
@@ -113,11 +122,46 @@ async function direct(blob, meta) {
     tell(d, performance.now() - t)
   } finally { flying-- }
 }
-let state = '', guide = null
+let nap = null, state = '', guide = null, coach = null, tips = true, rung = 0; try { tips = localStorage.tips !== 'off' } catch {}
+const setTips = () => { $('tips').textContent = tips ? 'Tips on' : 'Tips off'; $('tips').setAttribute('aria-pressed', tips) }; setTips()
+$('tips').onclick = () => { tips = !tips; try { localStorage.tips = tips ? 'on' : 'off' } catch {} setTips(); if (!tips) { coach = null; show() } }
+// what the computer still misses: pace, directions filmed from here, and one thing to do next
+function show() {
+  $('pace').hidden = $('ring').hidden = !coach || !on || !!nap; if (!coach) return
+  $('pace').querySelector('b').style.left = Math.min(98, coach.pace * 78) + '%'; $('pace').setAttribute('aria-label', 'Pace: ' + (coach.pace > 1 ? 'too fast' : coach.pace < .15 ? 'standing still' : 'good'))
+  $('ring').hidden ||= !coach.ring; if (!coach.ring) return
+  if (coach.map) { const m = chart = coach.map, im = new Image(); im.onload = () => { m.im = im }; im.src = 'data:image/png;base64,' + m.png }
+  const c = $('ring').firstElementChild, big = $('ring').classList.contains('big'), px = Math.round(c.clientWidth * Math.min(devicePixelRatio, 3)), g = c.getContext('2d'), n = coach.ring.length, step = 2 * Math.PI / n; if (!px) return; if (c.width !== px) c.width = c.height = px
+  const o = px / 2, r = o * (big ? .9 : .8), a0 = -coach.head * Math.PI / 180; const m = chart?.im ? chart : drawn; if (chart?.im) drawn = chart
+  g.clearRect(0, 0, px, px); g.save(); g.translate(o, o); g.beginPath(); g.arc(0, 0, r, 0, 7); g.fillStyle = '#0f1112d9'; g.fill(); g.save(); g.clip(); g.rotate(a0)
+  if (m && coach.at) {                                                   // the scan from above, turned the way the phone points
+    const k = r / (big ? 34 : 19), x = (coach.at[0] - m.org[0]) / m.cell, y = (coach.at[1] - m.org[1]) / m.cell; g.scale(k, k); g.translate(-x, -y); g.imageSmoothingEnabled = true; g.drawImage(m.im, 0, 0)
+    g.beginPath(); m.path.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.lineTo(x, y); g.strokeStyle = '#4c7bff'; g.lineWidth = big ? .9 : .7; g.lineJoin = g.lineCap = 'round'; g.stroke()
+    for (const p of m.gaps) { g.beginPath(); g.arc(p[0], p[1], big ? 1.7 : 1.5, 0, 7); g.fillStyle = '#ffb02e'; g.fill(); g.lineWidth = .5; g.strokeStyle = '#17191c'; g.stroke() }
+  }
+  g.restore(); g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r * .6, -Math.PI / 2 - .5, -Math.PI / 2 + .5); g.fillStyle = '#ffffff30'; g.fill()
+  for (let i = 0; i < n; i++) { const a = i * step + a0 - Math.PI / 2, got = coach.ring[i] === '1'; g.beginPath(); g.arc(0, 0, (o + r) / 2, a + .03, a + step - .03); g.strokeStyle = got ? '#2fc272' : '#ffb02e'; g.lineWidth = (o - r) * (got ? .8 : .35); g.stroke() }
+  const t = px * (big ? .025 : .06); g.beginPath(); g.moveTo(0, -t * 1.3); g.lineTo(t, t); g.lineTo(0, t * .5); g.lineTo(-t, t); g.closePath(); g.fillStyle = '#fff'; g.fill(); g.lineWidth = t * .25; g.strokeStyle = '#17191c'; g.stroke(); g.restore()
+  const got = Math.round(100 * [...coach.ring].filter(x => x === '1').length / n), open = m?.gaps.length || 0, text = big ? `Blue is your walk. Orange is still missing.` : open ? open === 1 ? '1 gap near you' : `${open} gaps near you` : 'No gaps near you'
+  if ($('ring').lastElementChild.textContent !== text) $('ring').lastElementChild.textContent = text; $('ring').setAttribute('aria-label', `Map of your scan. ${got} percent of the directions around you are filmed, ${open} gaps near you. ${big ? 'Shrink' : 'Enlarge'}`)
+}
+let chart = null, drawn = null
+$('ring').onclick = () => { $('ring').classList.toggle('big'); show() }
+// at the end: what is still open
+function summary() {
+  const l = coach?.left, box = $('left'), rows = []; box.hidden = true; if (!l || n < 60) return
+  const some = (k, one, many) => l[k] && rows.push(l[k] === 1 ? one : many.replace('#', l[k]))
+  some('sides', '1 side wasn’t filmed', '# sides weren’t filmed'); some('hidden', '1 spot behind something is hidden', '# spots behind things are hidden'); some('floor', '1 patch of floor is missing', '# patches of floor are missing')
+  const b = document.createElement('b'), u = document.createElement('ul'); b.textContent = rows.length ? 'Still missing' : 'No gaps found in the floor plan'; u.append(...rows.map(t => Object.assign(document.createElement('li'), { textContent: t }))); box.replaceChildren(b, u)
+  if (rows.length) u.append(Object.assign(document.createElement('li'), { textContent: 'Start again and walk past them to fill them in.' })); box.hidden = false
+}
 function tell(d, ms) {
-  state = d.state; guide = d.guide || null; document.body.classList.toggle('guided', !!guide)
+  state = d.state; guide = d.guide || null; coach = tips && !film && !['loading', 'busy'].includes(d.state) ? d.coach || null : null; show()
   failed = 0; lag += (ms - lag) * .1; quality = lag > 140 ? .55 : lag > 80 ? .7 : .82
-  if (guide && d.state !== 'lost') { say('on', guide.text); document.body.classList.add('guided') } else if (d.state === 'loading') say('wait', 'Connected. Your computer is getting ready'); else if (d.state === 'lost') say('bad', 'Point back at something you filmed')
+  if (guide && d.state !== 'lost') { say('on', guide.text); document.body.classList.add('guided') } else if (d.state === 'loading') say('wait', 'Connected. Your computer is getting ready'); else if (d.state === 'lost') { say('bad', 'Stop. Point back at something you filmed'); document.body.classList.add('warn') } else if (coach) {
+    const loud = ['fast', 'dark'].includes(coach.kind), look = ['gap', 'down', 'blind', 'spots'].includes(coach.kind); say(loud ? 'bad' : 'on', coach.text); document.body.classList.toggle('warn', loud); document.body.classList.toggle('gap', look)
+    if (loud && performance.now() - rung > 2500) { rung = performance.now(); navigator.vibrate?.(80) }
+  }
   else say('on', d.keyframes < 3 ? 'Move to build the world' : 'Building your world')
 }
 if (web) {
@@ -153,16 +197,28 @@ setInterval(() => {
 }, 300)
 cam.onended = () => { if (film && on) end('Done. The whole video is in your 3D world now.', false, true) }
 // the GPS arrow, drawn in perspective from the direction the computer sends
-const aim = $('aim'), pen = aim.getContext('2d'), shape = [[0, .5], [.46, .02], [.17, .02], [.17, -.5], [-.17, -.5], [-.17, .02], [-.46, .02]]; let dir = null, over = null
+const aim = $('aim'), pen = aim.getContext('2d'), shape = [[0, .5], [.46, .02], [.17, .02], [.17, -.5], [-.17, -.5], [-.17, .02], [-.46, .02]]; let dir = null, over = null, net = []
 requestAnimationFrame(function draw() {
   requestAnimationFrame(draw); const k = Math.min(devicePixelRatio, 2), W = innerWidth * k, H = innerHeight * k; if (aim.width !== W || aim.height !== H) { aim.width = W; aim.height = H } else if (dir) pen.clearRect(0, 0, W, H)
-  if (!on || !guide || guide.here) { if (dir) pen.clearRect(0, 0, W, H); dir = null; return }
-  const mix = (a, b) => { const v = a ? a.map((x, i) => x + (b[i] - x) * .15) : b, l = Math.hypot(...v) || 1; return v.map(x => x / l) }; dir = mix(dir, guide.dir); over = mix(over, guide.up)
+  pen.clearRect(0, 0, W, H)
+  if (on && coach?.net && cam.videoWidth && !nap && !$('ring').classList.contains('big')) {      // a net of squares on what is being scanned
+    const z = Math.max(W / cam.videoWidth, H / cam.videoHeight), pw = cam.videoWidth * z, ph = cam.videoHeight * z, { m, p } = coach.net, q = p.map(a => a && [W / 2 + (a[0] - .5) * pw, H / 2 + (a[1] - .5) * ph, a[2]])
+    if (net.length === q.length) q.forEach((a, i) => { const b = net[i]; if (a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < W * .2) { a[0] = b[0] + (a[0] - b[0]) * .4; a[1] = b[1] + (a[1] - b[1]) * .4 } }); net = q
+    pen.beginPath(); q.forEach((a, i) => { if (!a) return; for (const j of [(i + 1) % m ? i + 1 : -1, i + m]) { const b = q[j]; if (b && Math.abs(a[2] - b[2]) < .35) { pen.moveTo(a[0], a[1]); pen.lineTo(b[0], b[1]) } } }); pen.strokeStyle = '#5b86ffc0'; pen.lineWidth = 1.4 * k; pen.stroke()
+    pen.beginPath(); for (const a of q) if (a) { pen.moveTo(a[0] + 2.6 * k, a[1]); pen.arc(a[0], a[1], 2.6 * k, 0, 7) } pen.fillStyle = '#fff'; pen.fill(); pen.strokeStyle = '#2f62e6'; pen.lineWidth = 1.2 * k; pen.stroke()
+  } else net = []
+  if (on && coach?.blind?.length && cam.videoWidth && !nap) {            // where the depth is unsure, drawn over the picture
+    const z = Math.max(W / cam.videoWidth, H / cam.videoHeight), pw = cam.videoWidth * z, ph = cam.videoHeight * z, r = Math.min(pw, ph) / 11
+    for (const [u, v] of coach.blind) { const x = W / 2 + (u - .5) * pw, y = H / 2 + (v - .5) * ph; pen.save(); pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.fillStyle = '#17191c59'; pen.fill(); pen.clip(); pen.strokeStyle = '#ffb02e'; pen.lineWidth = 3 * k; pen.beginPath(); for (let i = -r; i < r * 3; i += 12 * k) { pen.moveTo(x - r + i, y - r); pen.lineTo(x - r + i - 2 * r, y + r) } pen.stroke(); pen.restore() }
+  }
+  const lead = guide || (coach?.dir ? coach : null), gold = !guide
+  if (!on || !lead || lead.here || nap) { if (dir) pen.clearRect(0, 0, W, H); dir = null; return }
+  const mix = (a, b) => { const v = a ? a.map((x, i) => x + (b[i] - x) * .15) : b, l = Math.hypot(...v) || 1; return v.map(x => x / l) }; dir = mix(dir, lead.dir); over = mix(over, lead.up)
   const s = [dir[1] * over[2] - dir[2] * over[1], dir[2] * over[0] - dir[0] * over[2], dir[0] * over[1] - dir[1] * over[0]], f = H * .9, up = .09
-  const at = (x, y, z) => { const p = [0, 1, 2].map(i => [0, -.62, -2.6][i] + (s[i] * x + dir[i] * y + over[i] * z) * .95); return [W / 2 + p[0] / -p[2] * f, H / 2 - p[1] / -p[2] * f, p[2]] }
+  const at = (x, y, z) => { const p = [0, 1, 2].map(i => [0, -.62, -2.6][i] + (s[i] * x + dir[i] * y + over[i] * z) * .72); return [W / 2 + p[0] / -p[2] * f, H / 2 - p[1] / -p[2] * f, p[2]] }
   const face = (pts, col) => { pen.beginPath(); pts.forEach((p, i) => i ? pen.lineTo(p[0], p[1]) : pen.moveTo(p[0], p[1])); pen.closePath(); pen.fillStyle = pen.strokeStyle = col; pen.lineWidth = 2 * k; pen.lineJoin = 'round'; pen.fill(); pen.stroke() }
   const top = shape.map(([x, y]) => at(x, y, up)), low = shape.map(([x, y]) => at(x, y, -up)), sides = shape.map((_, i) => { const j = (i + 1) % shape.length; return [top[i], top[j], low[j], low[i]] }).sort((a, b) => a.reduce((t, p) => t + p[2], 0) - b.reduce((t, p) => t + p[2], 0))
-  face(low, '#16337e'); sides.forEach((q, i) => face(q, i % 2 ? '#1d43a6' : '#234fc0')); face(top, '#4c7bff')
+  face(low, gold ? '#6b4300' : '#16337e'); sides.forEach((q, i) => face(q, gold ? i % 2 ? '#a86a00' : '#c47c00' : i % 2 ? '#1d43a6' : '#234fc0')); face(top, gold ? '#ffb02e' : '#4c7bff')
 })
 // ---- sound: 24 kHz mono, one byte per sample, sent twenty times a second
 const WORKLET = `registerProcessor('ear', class extends AudioWorkletProcessor {
@@ -220,7 +276,7 @@ async function filmSound(f) {
 }
 setInterval(() => { if (!on || !film || !reelSound || cam.paused) return; const to = Math.min(reelSound.length, Math.floor(cam.currentTime * 30000)); if (to - reelSound.at > 1000) { tone(reelSound.slice(Math.max(reelSound.at, to - 12000), to)); reelSound.at = to } }, 50)
 async function awake() { try { lock = await navigator.wakeLock?.request('screen') } catch {} }
-function end(msg, retype, good) { on = false; deaf(); wakeUp(); state = ''; guide = null; cam.pause(); clearTimeout(dial); peer?.destroy(); peer = conn = null; for (const f of acks.splice(0)) f(null); if (retype) $('pairing').hidden = false; stream?.getTracks().forEach(t => t.stop()); stream = null; lock?.release?.(); document.body.className = ''; $('hud').hidden = true; $('intro').hidden = false; $('go').textContent = n ? 'Start again' : 'Start'; $('err').hidden = !msg; $('err').textContent = msg || ''; $('err').style.color = good ? '#7fdca5' : '#ff8d78' }
+function end(msg, retype, good) { if (on) summary(); on = false; coach = null; show(); chart = drawn = null; $('ring').classList.remove('big'); $('tips').hidden = true; deaf(); wakeUp(); state = ''; guide = null; cam.pause(); clearTimeout(dial); peer?.destroy(); peer = conn = null; for (const f of acks.splice(0)) f(null); if (retype) $('pairing').hidden = false; stream?.getTracks().forEach(t => t.stop()); stream = null; lock?.release?.(); document.body.className = ''; $('hud').hidden = true; $('intro').hidden = false; $('go').textContent = n ? 'Start again' : 'Start'; $('err').hidden = !msg; $('err').textContent = msg || ''; $('err').style.color = good ? '#7fdca5' : '#ff8d78' }
 $('go').onclick = async () => {
   if (on) return end()
   $('err').hidden = true
@@ -234,7 +290,6 @@ $('go').onclick = async () => {
 }
 // Sleep: the phone rides on something that moves. The screen goes dark, filming goes on, and it stops by itself when the ride is over.
 const STILL = 180, tiny = Object.assign(document.createElement('canvas'), { width: 24, height: 18 }).getContext('2d', { willReadFrequently: true })
-let nap = null
 function doze() {
   const t = Date.now(); nap = { from: t + 8000, moved: t + 8000, was: null, mark: 0 }; $('dark').hidden = false; $('dark').focus?.()
   nap.timer = setInterval(() => {
@@ -254,7 +309,7 @@ $('sleep').onclick = async () => { await $('go').onclick(); if (on) doze() }
 if (!web) $('half').href = 'half?k=' + encodeURIComponent(key)
 if (new URLSearchParams(location.search).has('sleep')) { $('sleep').className = ''; $('go').className = 'quiet'; document.querySelector('main').insertBefore($('sleep').parentElement, $('go')); $('sleep').parentElement.style.gridTemplateColumns = '1fr'; $('pick').hidden = true; document.querySelector('h1').textContent = 'Sleep films while you don’t'; document.querySelector('ul').innerHTML = '<li><b>Prop the phone up</b> on something that moves slowly, camera facing forward.</li><li><b>Plug it in</b> for a long ride. The screen stays on, but dark.</li><li><b>It stops by itself</b> when nothing has moved for three minutes.</li>' }
 function begin() {
-  on = true; state = ''; $('intro').hidden = true; $('hud').hidden = false; $('go').textContent = 'Stop'; failed = 0; say('wait', 'Connecting to your computer'); awake(); next(tick)
+  on = true; state = ''; $('intro').hidden = true; $('left').hidden = true; $('hud').hidden = false; $('tips').hidden = !!film; $('go').textContent = 'Stop'; failed = 0; say('wait', 'Connecting to your computer'); awake(); next(tick)
   if (web) { if (!window.Peer) return end('The page didn’t load fully. Check your internet and reload.'); link() }
 }
 document.addEventListener('visibilitychange', () => { if (on && document.visibilityState === 'visible') { awake(); if (!film) cam.play().catch(() => {}) } })

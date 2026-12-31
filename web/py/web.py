@@ -54,12 +54,17 @@ def load(): engine._ensure_model()
 
 
 def frame(jpg, meta):
-    engine.arrive.append(time.time()); engine._see((jpg.to_py(), json.loads(meta)))
+    engine.arrive.append(time.time()); meta = json.loads(meta); engine._see((jpg.to_py(), meta))
+    if meta.get("device") == "video": return ""
+    try: return json.dumps(engine.coach.advice())
+    except Exception as e: print("coach", repr(e)); return ""
 
 
 def step():
     """One mapping step, or a look for known places when mapping has nothing to do."""
     if engine._map_next(): return True
+    try: engine.coach.survey()
+    except Exception as e: print("coach", repr(e))
     job, engine.recall = engine.recall, None
     if job is None: return polish()
     engine._close_loop(*job); return True
