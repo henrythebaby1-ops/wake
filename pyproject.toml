@@ -22,4 +22,4 @@ wake = "wake.server:main"
 packages = ["wake"]
 
 [tool.setuptools.package-data]
-wake = ["words.npz", "web/*", "web/py/*", "web/vendor/*", "web/icons/*"]
+wake = ["words.npz", "names.npz", "polish.npy", "web/*", "web/py/*", "web/vendor/*", "web/icons/*"]

@@ -2,6 +2,7 @@
 
 - Pace: how fast the camera turns and moves, against what this computer can keep up with.
 - Gaps: a floor plan of what has been filmed. Floor that ends without a wall or object is a gap.
+- Things: which sides of the object in front have been filmed, like a 3D scanner that walks you around it.
 - Blind spots: parts of the picture whose depth the network is not sure about (blank, shiny, dark).
 """
 import base64
@@ -10,6 +11,11 @@ from collections import deque
 
 import cv2
 import numpy as np
+
+try:
+    from .names import SKIP, Namer
+    NAMES = Namer()
+except ImportError: NAMES, SKIP = None, set()   # the website has no naming model
 
 RING = 24                                   # directions around the phone
 CELL = .2                                   # floor plan cell in metres
@@ -27,8 +33,8 @@ class Coach:
     def __init__(self, engine): self.e = engine; self.clear()
 
     def clear(self):
-        self.poses, self.spins = deque(maxlen=60), deque(maxlen=60); self.light = 128.; self.plan = None; self.gaps = []; self.ring = [0] * RING; self.at = 0.; self.count = -1; self.map = None; self.sent = self.edition = 0
-        self.told, self.now, self.since, self.still, self.pace = {}, None, 0., time.time(), 0.; self.metre = self.level = None; self.up = False; self.quiet = 0.; self.held = []
+        self.poses, self.spins = deque(maxlen=90), deque(maxlen=90); self.light = 128.; self.plan = None; self.gaps = []; self.ring = [0] * RING; self.at = 0.; self.count = -1; self.map = None; self.sent = self.edition = 0
+        self.told, self.now, self.since, self.still, self.pace = {}, None, 0., time.time(), 0.; self.metre = self.level = None; self.up = False; self.quiet = 0.; self.held = []; self.things, self.known, self.stare, self.rush, self.held_q = [], [], [None, 0.], 0., None
 
     # ---------------------------------------------------------------- every video frame
     def frame(self, fr, pose=None):
@@ -39,16 +45,20 @@ class Coach:
                 q = np.asarray(q, float); n = np.linalg.norm(q); x, y, z, w = q / n
                 self.spins.append((t, np.array([[1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)], [2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)], [2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]])))
             except (TypeError, ValueError, ZeroDivisionError): pass
-        if pose is not None: self.poses.append((t, pose))
+        if pose is not None: self.poses.append((t, pose)); self.held_q = self.spins[-1][1] if self.spins and self.spins[-1][0] == t else None
 
     def _speed(self):
-        """Degrees and world units per second over the last half second."""
+        """Degrees and world units per second on purpose. A shaky hand goes back and forth, so the first and last thirds
+        of the past second and a half are averaged before they are compared."""
         now = time.time(); turn = go = 0.
         for hist in (self.spins, self.poses):
-            h = [p for p in list(hist) if now - p[0] < .7]
-            if len(h) > 2 and h[-1][0] - h[0][0] > .2:
-                dt = h[-1][0] - h[0][0]; turn = max(turn, turn_of(h[0][1][:3, :3], h[-1][1][:3, :3]) / dt)
-                if hist is self.poses: go = float(np.linalg.norm(h[-1][1][:3, 3] - h[0][1][:3, 3])) / dt
+            h = [p for p in list(hist) if now - p[0] < 1.5]
+            if len(h) < 6 or h[-1][0] - h[0][0] < .5: continue
+            k = len(h) // 3; a, b = h[:k], h[-k:]; dt = np.mean([p[0] for p in b]) - np.mean([p[0] for p in a])
+            if dt < .2: continue
+            f, g = (np.mean([p[1][:3, 2] for p in x], 0) for x in (a, b)); f, g = f / max(np.linalg.norm(f), 1e-9), g / max(np.linalg.norm(g), 1e-9)
+            turn = max(turn, float(np.degrees(np.arccos(np.clip(f @ g, -1, 1)))) / dt)
+            if hist is self.poses: go = float(np.linalg.norm(np.mean([p[1][:3, 3] for p in b], 0) - np.mean([p[1][:3, 3] for p in a], 0))) / dt
         return turn, go
 
     # ---------------------------------------------------------------- now and then
@@ -93,7 +103,61 @@ class Coach:
             line = np.linspace(c[[0, 2]], spot, 40)[4:-3]; q = np.floor((line - lo) / g).astype(int); hid = bool(solid[np.clip(q[:, 1], 0, H - 1), np.clip(q[:, 0], 0, W - 1)].any())
             gaps.append(dict(p=np.array([spot[0], self.floor, spot[1]]), hole=bool(area < 5), hid=hid, size=int(st[i, 4])))
         for q in gaps: q["since"] = min([o["since"] for o in self.held if np.hypot(*(o["p"] - q["p"])[[0, 2]]) < 1.2 * m], default=now)
+        self._things(solid, ground, lo, g, m, c, kfs, h, ij)
         self.held = gaps; self.gaps = [q for q in gaps if now - q["since"] > 1.2]; self._draw(kfs, c, self.hue[near], h, ij, solid, ground, lo, g, W, H)
+
+    def _things(self, solid, ground, lo, g, m, c, kfs, h, ij):
+        """Objects small enough to walk around, and the sides of each that no picture shows yet."""
+        n, lab, st, mid = cv2.connectedComponentsWithStats(solid, connectivity=4); H, W = solid.shape; out = []
+        tall = np.zeros((H, W), np.float32); i = (h > .1) & (h < 2.2); np.maximum.at(tall, (ij[i, 1], ij[i, 0]), h[i].astype(np.float32))
+        eyes = np.array([[*k.M[[0, 2], 3], *k.M[[0, 2], 2]] for k in kfs])
+        for i in range(1, n):
+            if st[i, 4] < 3 or max(st[i, 2], st[i, 3]) * CELL > 2.6: continue                  # specks and walls
+            p = lo + (mid[i] + .5) * g; top = float(tall[lab == i].max()); r = max(st[i, 2], st[i, 3]) * g / 2
+            if np.linalg.norm(p - c[[0, 2]]) > 4 * m or top < .3: continue
+            d = eyes[:, :2] - p; far = np.linalg.norm(d, axis=1); see = (far < r + 3 * m) & (far > 1e-6) & (-(d * eyes[:, 2:]).sum(1) > .8 * far * np.linalg.norm(eyes[:, 2:], axis=1))
+            got = {int(np.floor(np.arctan2(y, x) / (2 * np.pi) * 8 + .5)) % 8 for x, y in d[see]}; left = []
+            for k in set(range(8)) - got - {(j + 1) % 8 for j in got} - {(j - 1) % 8 for j in got}:
+                a = k * np.pi / 4; v = np.array([np.cos(a), np.sin(a)]); q = np.floor((p + v * np.linspace(r + .3 * m, r + .9 * m, 5)[:, None] - lo) / g).astype(int); q = q[(q >= 0).all(1) & (q[:, 0] < W) & (q[:, 1] < H)]
+                if not solid[q[:, 1], q[:, 0]].any(): left.append(k)                              # against a wall there is no side to walk to
+            old = next((o for o in self.known if np.linalg.norm(o["p"] - p) < max(r, .5 * m)), None)
+            if old is None: old = dict(name="", sure=0., tries=0); self.known = self.known[-60:] + [old]
+            old.update(p=p, r=r, y=self.floor + top * m / 2, h=top * m, got=got, left=left); out.append(old)
+        self.things = out
+
+    def _label(self, o, fr):
+        """Ask what the object is called, from its part of the current picture."""
+        if NAMES is None or fr is None or o["tries"] > 4 or o["sure"] > .75 or NAMES.busy or not self.poses: return
+        M = self.poses[-1][1]; q = M[:3, :3].T @ (np.array([o["p"][0], o["y"], o["p"][1]]) - M[:3, 3]); H, W = fr.gray.shape
+        if q[2] < .05: return
+        f = self.e.phi * fr.unit; u, v = q[0] / q[2] * f + W / 2, q[1] / q[2] * f + H / 2; s = max(o["r"], o["h"] / 2) * 1.25 / q[2] * f
+        x0, x1, y0, y1 = (int(np.clip(a, 0, b)) for a, b in ((u - s, W), (u + s, W), (v - s, H), (v + s, H)))
+        if min(x1 - x0, y1 - y0) < 60: return
+        def tell(name, sure):
+            o["tries"] += 1
+            if sure > max(.45, o["sure"]): o["name"], o["sure"] = name, sure
+        NAMES.ask(fr.bgr[y0:y1, x0:x1].copy(), tell)
+
+    def _around(self, now, fr):
+        """The next side to film of the object that the phone has stayed on."""
+        if not self.poses or self.metre is None: return None
+        M = self.poses[-1][1]; c = M[[0, 2], 3]; look = M[[0, 2], 2]; look = look / max(np.linalg.norm(look), 1e-9); best = None
+        for o in self.things:
+            d = o["p"] - c; far = float(np.linalg.norm(d)); a = float(d @ look) / max(far, 1e-9)
+            if a > .87 and .2 * self.metre < far < o["r"] + 2.2 * self.metre and (best is None or far < best[0]): best = (far, o, d / far)
+        if best is None: self.stare = [None, now]; return None
+        _, o, d = best
+        if self.stare[0] is not o: self.stare = [o, now]
+        if now - self.stare[1] < 1.2: return None
+        self._label(o, fr)
+        if o["name"] in SKIP or not o["left"] or len(o["got"]) > 6: return None
+        if o.get("said") and now - o["said"][1] > 25: o["said"] = None
+        if not o.get("said"): o["said"] = [now, now]
+        if now - o["said"][0] > 9: return None                                                  # they chose to walk on
+        o["said"][1] = now; v = [np.array([np.cos(k * np.pi / 4), np.sin(k * np.pi / 4)]) for k in o["left"]]; right = np.array([-d[1], d[0]])
+        v = min(v, key=lambda x: np.arccos(np.clip(-x @ d, -1, 1))); s = float(v @ right)          # the open side nearest to where they stand
+        part = "back" if v @ d > .8 else "right side" if s > 0 else "left side"; q = o["p"] + v * o["r"]
+        return ("side", f"Scan the {part} of {'the ' + o['name'] if o['name'] else 'this object'}"), np.array([q[0], o["y"], q[1]])
 
     def _draw(self, kfs, c, hue, h, ij, solid, ground, lo, g, W, H):
         """The scan from above in its own colours, for the corner of the phone's screen."""
@@ -125,22 +189,22 @@ class Coach:
     def advice(self):
         e = self.e; now = time.time(); turn, go = self._speed(); step = max(.35, float(np.median(e.times)) / 1e3 if e.times else .35)
         ref, fr = e.ref, e.latest; typ = float(np.median(ref.thin[:, 2])) * float(np.cbrt(np.linalg.det(ref.M[:3, :3]))) if ref is not None and getattr(ref, "thin", None) is not None and len(ref.thin) else None
-        top = min(1.5 * self.metre if self.metre else 1e9, .45 * typ / step if typ else 1e9); fast = turn / np.clip(17 / step, 18, 48), go / top; self.pace += (max(fast) - self.pace) * .4
+        top = max(min(1.8 * self.metre if self.metre else 1e9, .6 * typ / step if typ else 1e9), .6 * self.metre if self.metre else 0); fast = turn / np.clip(24 / step, 32, 70), go / top; self.pace += (max(fast) - self.pace) * .25
+        if self.pace < 1: self.rush = now
         if max(fast) > .12: self.still = now
         blind, share, net = [], 0., None
         if ref is not None and fr is not None and fr.ref is ref and fr.T is not None: blind, share = self._blind(ref, fr.T, ref.f, fr.gray.shape[1], fr.gray.shape[0]); net = self._net(ref, fr.T, ref.f, fr.gray.shape[1], fr.gray.shape[0])
         say = None; way = None
-        if e.state == "lost": say = ("lost", "Stop. Point back at something you filmed")
+        if e.state == "lost": say = ("lost", "Stop. Point back"); way = self._back()
         elif self.light < 32: say = ("dark", "Too dark. Turn on a light")
-        elif self.pace > 1: say = ("fast", "Turn slower" if fast[0] >= fast[1] else "Walk slower")
+        elif self.pace > 1 and now - self.rush > .6: say = ("fast", "Turn slower" if fast[0] >= fast[1] else "Walk slower")
         elif len(e.kfs) < 3: say = ("start", "Take a step sideways to begin")
         elif share > .55: say = ("blind", "I can’t read this. Show an edge or some detail")
         else:
-            g = self._gap(now)
+            g = self._around(now, fr) or self._gap(now)
             if g: say, way = g
             elif share > .2: say = ("spots", "I can’t read the marked parts. Try another angle")
             elif now - self.still > 5: say = ("slow", "Got this part. You can walk on")
-            elif .12 < self.pace < .3 and self.metre and turn < 8: say = ("quick", "You can go a little faster")
             else: say = ("good", "Good pace. Keep going")
         # hold a message long enough to read, unless something urgent comes up
         if self.now is None or say[0] == self.now[0] or self.now[0] in ("lost", "dark") or now - self.since > 2.4 or say[0] in ("lost", "fast", "dark"):
@@ -151,6 +215,9 @@ class Coach:
             M = self.poses[-1][1]; out["net"] = net if e.state == "tracking" else None; out["at"] = [round(float(M[0, 3]), 3), round(float(M[2, 3]), 3)]
             if self.map and self.map["n"] != self.sent: out["map"] = self.map; self.sent = self.map["n"]
             out["ring"] = "".join(map(str, self.ring)); out["head"] = round(float(np.degrees(np.arctan2(M[0, 2], -M[2, 2]))), 1)
+            if k == "lost":                                          # the camera is lost, but the motion sensors still know which way it turned
+                if self.held_q is None or not self.spins: way = None
+                else: M = M.copy(); M[:3, :3] = M[:3, :3] @ self.held_q.T @ self.spins[-1][1]
             if way is not None:
                 d = M[:3, :3].T @ (way - M[:3, 3]); u = M[:3, :3].T @ np.array([0, 1., 0]); d = d / max(np.linalg.norm(d), 1e-9)
                 out.update(dir=[round(float(v), 3) for v in (d[0], -d[1], -d[2])], up=[round(float(v), 3) for v in (u[0], -u[1], -u[2])])
@@ -179,10 +246,14 @@ class Coach:
             if not fresh((g["p"][0] / m, g["p"][2] / m)): continue
             w = side(az)
             if g["hid"]: s = "I can’t see behind this. Step around it" if w == "ahead" else f"Something is hidden {w}. Look behind it"
-            elif g["hole"]: s = "Point down. The floor here is missing" if far < 1.3 else f"Some floor is missing {w}"
-            else: s = "Turn around. Behind you isn’t filmed yet" if w == "behind you" else f"Look {'right' if az > 0 else 'left'}. That side isn’t filmed yet"
+            elif g["hole"]: s = "Stop. Point down, the floor here is missing" if far < 1.3 else f"Point {w.replace('on your ', '').replace('behind you', 'back')}. Some floor is missing there"
+            else: s = "Stop. Point back, I can’t see behind you" if w == "behind you" else f"Point {'right' if az > 0 else 'left'}. I can’t see that side yet"
             return ("gap", s), g["p"]
         return None
+
+    def _back(self):
+        """Lost: the last spot that worked, so the arrow can point at it."""
+        r = self.e.ref; return None if r is None else r.M[:3, 3] + r.M[:3, 2] * (float(np.median(r.pts[..., 2][r.ok])) if r.ok.any() else 1.)
 
     def missing(self):
         """For the end of the walk: how many places are still open."""

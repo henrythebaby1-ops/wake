@@ -202,6 +202,85 @@ def tidy(V, F, small):
     return V.astype(np.float32), F, a, b, deg[:, 0]
 
 
+def spread(vals, known, a, b, n, rounds):
+    """Fill unknown rows of vals from known neighbours, then smooth only those: a membrane between the known edges."""
+    vals = np.where(known[:, None], vals, 0).astype(np.float64); have = known.copy()
+    while not have.all():
+        m = have[b] & ~have[a]
+        if not m.any(): break
+        c = np.bincount(a[m], minlength=n); new = c > 0
+        for x in range(vals.shape[1]): vals[new, x] = np.bincount(a[m], vals[b[m], x], n)[new] / c[new]
+        have |= new
+    free = ~known; m = free[a]; ea, eb = a[m], b[m]; c = np.maximum(np.bincount(ea, minlength=n), 1)
+    for _ in range(rounds):
+        for x in range(vals.shape[1]): vals[free, x] = (np.bincount(ea, vals[eb, x], n) / c)[free]
+    return vals
+
+
+def patch(V, F, tone, typical, step, most=1.1):
+    """Close the holes in a surface with smooth patches in the colours around them: (points, colours, triangles).
+    Only true holes, whose rim belongs to surface all around; the outer border of the scan stays open."""
+    n = len(V); e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]).astype(np.int64); far = np.concatenate([F[:, 2], F[:, 0], F[:, 1]]); k = e[:, 0] * n + e[:, 1]; u, first, cnt = np.unique(k, return_index=True, return_counts=True); r = (u % n) * n + u // n; j = np.minimum(np.searchsorted(u, r), len(u) - 1); rim = first[cnt > np.where(u[j] == r, cnt[j], 0)]; e, far = e[rim], far[rim]
+    nxt, third = {}, {}
+    for (p, q), t in zip(e.tolist(), far.tolist()): nxt.setdefault(p, []).append(q); third[p, q] = t
+    P, C, T, at = [], [], [], 0
+    while nxt:
+        p0 = next(iter(nxt)); loop, p = [p0], p0; seen = {p0: 0}
+        while p in nxt:                                             # follow the rim until it meets itself
+            q = nxt[p].pop()
+            if not nxt[p]: del nxt[p]
+            if q in seen:                                           # what led here belongs to another loop
+                for x, y in zip(loop[:seen[q]], loop[1:seen[q] + 1]): nxt.setdefault(x, []).append(y)
+                loop = loop[seen[q]:]; break
+            seen[q] = len(loop); loop.append(q); p = q
+        else: continue
+        if not 6 <= len(loop) <= 4000: continue
+        L = np.array(loop); X = V[L].astype(np.float64); mid = X.mean(0); size = np.ptp(X, axis=0).max()
+        if size > most * typical or size < 1.5 * step: continue
+        U = np.linalg.svd(X - mid, full_matrices=False)[2]; uv = (X - mid) @ U[:2].T; h = (X - mid) @ U[2]
+        if abs(h).max() > .45 * size: continue                      # not one surface: leave it open
+        poly = uv.astype(np.float32)[:, None]; area = abs(cv2.contourArea(poly)); round_ = cv2.arcLength(poly, True)
+        if area < .02 * round_ ** 2 / 12.6: continue
+        # surface must lie outside the rim, or this is the border of a loose piece
+        t = np.array([third.get((loop[i], loop[(i + 1) % len(loop)]), loop[i]) for i in range(len(loop))]); w = (V[t] - mid) @ U[:2].T; edge = (uv + np.roll(uv, -1, 0)) / 2; probe = edge + (w - edge) * .5
+        if np.mean([cv2.pointPolygonTest(poly, (float(x), float(y)), False) > 0 for x, y in probe[:: max(1, len(probe) // 60)]]) > .4: continue
+        s = max(1.6 * step, np.sqrt(area) / 40); lo = uv.min(0) - s; g = np.stack(np.meshgrid(np.arange(lo[0], uv[:, 0].max() + s, s), np.arange(lo[1], uv[:, 1].max() + s, s)), -1).reshape(-1, 2)
+        g = g[[cv2.pointPolygonTest(poly, (float(x), float(y)), True) > .55 * s for x, y in g]] if len(g) else g; Q = np.concatenate([uv, g]); box = np.ptp(Q, axis=0) + 4 * s; o = Q.min(0) - 2 * s; sub = cv2.Subdiv2D((0, 0, int(np.ceil(box[0] / s * 64)) + 2, int(np.ceil(box[1] / s * 64)) + 2)); R = ((Q - o) / s * 64).astype(np.float32); index = {}
+        for i, r in enumerate(R): index.setdefault((round(float(r[0]), 2), round(float(r[1]), 2)), i); sub.insert((float(r[0]), float(r[1])))
+        tri = [[index.get((round(float(v[j]), 2), round(float(v[j + 1]), 2)), -1) for j in (0, 2, 4)] for v in sub.getTriangleList()]; tri = np.array([t for t in tri if min(t) >= 0 and len(set(t)) == 3], np.int64).reshape(-1, 3)
+        if not len(tri): continue
+        c = Q[tri].mean(1); tri = tri[[cv2.pointPolygonTest(poly, (float(x), float(y)), False) > 0 for x, y in c]]
+        if not len(tri): continue
+        m = len(Q); a, b = edges(tri, m); known = np.arange(m) < len(uv); z = spread(np.c_[np.r_[h, np.zeros(len(g))], np.r_[tone[L], np.zeros((len(g), 3))]], known, a, b, m, 150); pts = mid + Q @ U[:2] + z[:, :1] * U[2]
+        P.append(pts); C.append(z[:, 1:]); T.append(tri + at); at += m
+    if not P: return None
+    return np.concatenate(P).astype(np.float32), np.clip(np.concatenate(C), 0, 255).astype(np.uint8), np.concatenate(T).astype(np.uint32)
+
+
+def ground(V, nv, tint, typical, step):
+    """Carry the floor on under and between things, where the camera could not see it: (points, colours, triangles)."""
+    up = nv[:, 1] > .93; y = V[up, 1]
+    if len(y) < 800: return None
+    n, e = np.histogram(y, 160); n = np.convolve(n, [1, 1, 1], "same"); low = np.flatnonzero(n > .25 * n.max())[0]; w = e[1] - e[0]; h = float(np.median(y[abs(y - e[low] - w / 2) < 1.5 * w])); s = max(4 * step, .03 * typical)
+    on = up & (abs(V[:, 1] - h) < .05 * typical); over = (V[:, 1] > h - .05 * typical) & (V[:, 1] < h + .75 * typical)
+    if on.sum() < 500: return None
+    R = int(round(.35 * typical / s)); lo = V[over][:, [0, 2]].min(0) - (R + 2) * s; W, H = (np.ceil((V[over][:, [0, 2]].max(0) - lo) / s).astype(int) + R + 3)
+    if W * H > 6e6: return None
+    ij = np.floor((V[:, [0, 2]] - lo) / s).astype(int); k = ij[on, 1] * W + ij[on, 0]; cnt = np.bincount(k, minlength=W * H); mean = lambda a: np.bincount(k, a, W * H) / np.maximum(cnt, 1)
+    seen = (cnt > 1).reshape(H, W).astype(np.uint8); full = np.zeros((H, W), np.uint8); full[ij[over, 1], ij[over, 0]] = 1; disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * R + 1, 2 * R + 1)); area = cv2.morphologyEx(seen | full, cv2.MORPH_CLOSE, disc) & cv2.dilate(seen, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (4 * R + 1, 4 * R + 1)))
+    gap = area & (1 - seen); gap = cv2.morphologyEx(gap, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    if gap.sum() < 6: return None
+    vals = np.stack([mean(V[on, 1].astype(np.float64)), *(mean(tint[on, x]) for x in range(3))], -1).reshape(H, W, 4).astype(np.float32); m = seen.astype(np.float32); near = [(vals * m[..., None], m)]
+    while min(near[-1][1].shape) > 4: a, b = near[-1]; near.append((cv2.pyrDown(a), cv2.pyrDown(b)))                    # coarse to fine, so colours flow softly across a gap
+    a, b = near[-1]; out = a / np.maximum(b, 1e-6)[..., None]
+    for a, b in near[-2::-1]: big = cv2.resize(out, b.shape[::-1], interpolation=cv2.INTER_LINEAR); w_ = np.clip(b * 1.5, 0, 1)[..., None]; out = big * (1 - w_) + a / np.maximum(b, 1e-6)[..., None] * w_
+    out = cv2.GaussianBlur(out, (0, 0), 1.2); cell = cv2.dilate(gap, np.ones((3, 3), np.uint8)) & area; yy, xx = np.nonzero(cell); at = np.full((H + 1, W + 1), -1, np.int64); c = np.zeros((H + 1, W + 1), bool)
+    for dy, dx in ((0, 0), (0, 1), (1, 0), (1, 1)): c[yy + dy, xx + dx] = True
+    vy, vx = np.nonzero(c); at[vy, vx] = np.arange(len(vy)); o = out[np.minimum(vy, H - 1), np.minimum(vx, W - 1)]
+    P = np.c_[lo[0] + vx * s, o[:, 0] - .6 * step, lo[1] + vy * s]; a, b, c_, d = at[yy, xx], at[yy, xx + 1], at[yy + 1, xx], at[yy + 1, xx + 1]
+    return P.astype(np.float32), np.clip(o[:, 1:], 0, 255).astype(np.uint8), np.r_[np.c_[a, c_, b], np.c_[b, c_, d]].astype(np.uint32)
+
+
 def finish(kfs, depths=None, detail=2.4, most=45000):
     """A generator: yields progress, returns ([(keyframe id, points in its camera frame, colour offsets, triangles)], grid)."""
     views = [View(k, depths.get(k.id) if depths else None) for k in kfs]; views = [v for v in views if (v.z > 0).any()]
@@ -251,4 +330,12 @@ def finish(kfs, depths=None, detail=2.4, most=45000):
         u, inv = np.unique(F[t], return_inverse=True); hit = cand[u] == i; own = (tone[u] * hit[..., None]).sum(1); diff = np.where(hit.any(1)[:, None], np.clip(mean[u] - own, -110, 110), 0)
         j = np.minimum(np.searchsorted(pk, u * P + i), len(pk) - 1); mine = np.where(pk[j] == u * P + i, pw[j], 0); lead = np.where(lab2[u] == i, mine - second[u], mine - top[u])
         out.append((v.id, (v.local(V[u]) / v.s).astype(np.float32), np.c_[np.round(diff), np.round(np.clip(lead, -1, 1) * 127)].astype(np.int8), inv.reshape(-1, 3).astype(np.uint32)))
-    yield 1.; return out, g
+    # what no photo saw: smooth patches coloured from their rim
+    shown = np.zeros(n, bool); keep = (FL >= 0).any(1); shown[F[keep]] = True; ok = tw > 0; tint = spread(mean, ok, a, b, n, 6); base = F[keep]; bare = F[~keep]
+    fill = patch(V, base, tint, g.typical, g.v) if len(base) else None
+    if len(bare):                                                   # known shape without a picture keeps its shape
+        u, inv = np.unique(bare, return_inverse=True); p, c, t = V[u], np.clip(tint[u], 0, 255).astype(np.uint8), inv.reshape(-1, 3).astype(np.uint32)
+        fill = (p, c, t) if fill is None else (np.r_[fill[0], p], np.r_[fill[1], c], np.r_[fill[2], t + len(fill[0])])
+    for more in [ground(V, nv, tint, g.typical, g.v)]:
+        if more: fill = more if fill is None else (np.r_[fill[0], more[0]], np.r_[fill[1], more[1]], np.r_[fill[2], more[2] + len(fill[0])])
+    g.fill = fill; yield 1.; return out, g

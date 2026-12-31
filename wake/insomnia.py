@@ -77,7 +77,37 @@ def fetch(url, path, size, job, name):
 class Insomnia:
     def __init__(self, local):
         self.local, self.jobs, self.made, self.lock, self.writer, self.seen = local, {}, {}, threading.Lock(), None, 0.
-        self.guess = Guess(HOME / "lama.onnx")
+        self.guess = Guess(HOME / "lama.onnx"); self.polisher = None; self.shining = threading.Lock()
+
+    # ---- Polish ----
+    def get_polisher(self, job):
+        import mlx.core as mx
+        from .polish import FILES as F, REPO, convert
+        out = HOME.parent / "difix.safetensors"
+        if out.exists(): return "ready"
+        d = HOME.parent / "difix"
+        for k, size in F.items(): (d / k).parent.mkdir(parents=True, exist_ok=True); fetch(f"https://huggingface.co/{REPO}/resolve/main/{k}", d / k, size, job, "Difix")
+        job.text = "Getting it ready"; convert(d, out); mx.clear_cache()
+        for k in F: (d / k).unlink()                                                # only the converted copy is needed
+        return "ready"
+
+    def shine(self, body):
+        import cv2
+        from .polish import Polisher
+        im = cv2.imdecode(np.frombuffer(body, np.uint8), 1)
+        if im is None or im.shape[0] % 64 or im.shape[1] % 64 or max(im.shape) > 1280: raise ValueError
+        with self.shining:
+            if self.polisher is None: self.polisher = Polisher(HOME.parent / "difix.safetensors")
+            return cv2.imencode(".jpg", self.polisher(im[..., ::-1])[..., ::-1], [1, 94])[1].tobytes()
+
+    async def polish_ready(self, req): self.local(req); return web.json_response(dict(ready=(HOME.parent / "difix.safetensors").exists()))
+
+    async def polish(self, req):
+        self.local(req)
+        if not (HOME.parent / "difix.safetensors").exists(): raise web.HTTPConflict(text="Difix isn’t here yet.")
+        if self.lock.locked(): raise web.HTTPConflict(text="Insomnia is busy making a model. Try again when it’s done.")
+        try: return web.Response(body=await asyncio.to_thread(self.shine, await req.read()), content_type="image/jpeg")
+        except ValueError: raise web.HTTPBadRequest() from None
 
     # ---- the three ways in ----
     def words(self, job, ask, recipe=""):
@@ -219,7 +249,7 @@ class Insomnia:
         return "\n".join(out).encode()
 
     # ---- web ----
-    def routes(self): return [web.get("/insomnia", self.page), web.post("/insomnia/{what:words|picture|cad|brush}", self.begin), web.post("/guess", self.imagine), web.get("/insomnia/designs", self.designs), web.get("/insomnia/job/{id}", self.watch), web.delete("/insomnia/job/{id}", self.halt), web.post("/insomnia/build", self.rebuild), web.get("/insomnia/model/{id}", self.model), web.get("/insomnia/save/{id}.{kind:stl|obj}", self.download)]
+    def routes(self): return [web.get("/insomnia", self.page), web.post("/insomnia/{what:words|picture|cad|brush|polisher}", self.begin), web.get("/polish", self.polish_ready), web.post("/polish", self.polish), web.post("/guess", self.imagine), web.get("/insomnia/designs", self.designs), web.get("/insomnia/job/{id}", self.watch), web.delete("/insomnia/job/{id}", self.halt), web.post("/insomnia/build", self.rebuild), web.get("/insomnia/model/{id}", self.model), web.get("/insomnia/save/{id}.{kind:stl|obj}", self.download)]
 
     async def page(self, req): self.local(req); return web.FileResponse(Path(__file__).parent / "web/insomnia.html", headers={"Cache-Control": "no-store"})
 
@@ -230,6 +260,7 @@ class Insomnia:
         if any(j.out is None and j.error is None for j in self.jobs.values()): raise web.HTTPConflict(text="Something is already being made.")
         if what == "words": q = await req.json(); run = lambda: self.words(job, str(q.get("ask", "")), str(q.get("recipe") or ""))
         elif what == "brush": run = lambda: fetch(FILES["paint"][0], HOME / FILES["paint"][1], FILES["paint"][2], job, "painting model") and "ready"
+        elif what == "polisher": run = lambda: self.get_polisher(job)
         else: body, name = await req.read(), req.query.get("name", ""); run = (lambda: self.picture(job, body)) if what == "picture" else (lambda: self.cad(job, body, name))
         self.jobs = {k: j for k, j in self.jobs.items() if time.time() - j.at < 3600}; self.jobs[job.id] = job
 

@@ -20,7 +20,15 @@ HF = "Aedelon/dunemast3r-models-fp16"
 PAPER_URL = "https://download.europe.naverlabs.com/dune/dune_vitbase14_448_paper.pth"
 
 # long side, short side in pixels, patch size
+TUNE = "wake-small-1.safetensors"
 MODELS = {
+    # Wake's own tiers. "Fine-tuned" ones start from DuneMASt3R and were trained further on real rooms with measured depth
+    "dozing": dict(label="Dozing", net="small", size=(280, 210), patch=14, tuned=TUNE, note="Quickest updates, less detail."),
+    "wake": dict(label="Wake", net="small", size=(336, 252), patch=14, tuned=TUNE, note="Best balance for walking."),
+    "lucid": dict(label="Lucid", net="small", size=(448, 336), patch=14, tuned=TUNE, note="Finer detail, about half the speed."),
+    "dreaming": dict(label="Dreaming", net="base", size=(448, 336), patch=14, note="Steadier shapes, about half the speed."),
+    "null": dict(label="Null", net="full", size=(512, 384), patch=16, note="The most exact, and the slowest. Move slowly."),
+    # the published models they come from
     "fast": dict(label="Fast", net="small", size=(280, 210), patch=14),
     "small": dict(label="Small", net="small", size=(336, 252), patch=14),
     "smallhd": dict(label="Small HD", net="small", size=(448, 336), patch=14),
@@ -61,6 +69,29 @@ def _paper_encoder():
     return out
 
 
+TUNED = "https://github.com/henrythebaby1-ops/wake/releases/download/models-1/"
+
+
+def _tuned(name):
+    """Wake's own fine-tuning: only what changed, as thin factors and new output heads."""
+    path = CACHE / "wake-tuned" / name
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True); tmp = path.with_suffix(".part")
+        with urllib.request.urlopen(TUNED + name, timeout=60) as r, open(tmp, "wb") as f: shutil.copyfileobj(r, f, 1 << 20)
+        tmp.rename(path)
+    return path
+
+
+def tune(decoder, path):
+    """Add a fine-tuning on top of the published weights."""
+    from mlx.utils import tree_flatten
+    d = mx.load(str(path)); have = dict(tree_flatten(decoder.parameters())); new = []
+    for k, v in d.items():
+        if k.endswith(":a"): w = have[k[:-2]]; new.append((k[:-2], (w.astype(mx.float32) + v.astype(mx.float32) @ d[k[:-1] + "b"].astype(mx.float32)).astype(w.dtype)))
+        elif not k.endswith(":b"): new.append((k, v.astype(have[k].dtype)))
+    decoder.load_weights(new, strict=False); mx.eval(decoder.parameters())
+
+
 def weights_for(net):
     if net == "full":
         return (_hf("Aedelon/mast3r-vit-large-fp16", "unified.safetensors", CACHE / "mast3r_vit_large"),)
@@ -85,6 +116,7 @@ class Model:
                 from mlx_mast3r.decoders.dunemast3r import DuneMast3rDecoderEngine
                 self.e = DuneMast3rDecoderEngine(self.net, 336, "fp16", compile=False)
             self.e.load(*paths)
+        if spec.get("tuned"): tune(self.e.decoder, _tuned(spec["tuned"]))
         mx.set_cache_limit(int(1.5e9))
 
     def orient(self, portrait):

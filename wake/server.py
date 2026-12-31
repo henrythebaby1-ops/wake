@@ -137,7 +137,7 @@ class App:
         ws = web.WebSocketResponse(heartbeat=20, compress=False, max_msg_size=3 << 20); await ws.prepare(req)
         q = asyncio.Queue()
         await ws.send_str(json.dumps(dict(type="hello", url=self.phone_url, want=self.engine.want, carve=self.engine.carve,
-                                          models={k: v["label"] for k, v in MODELS.items()})))
+                                          models={k: dict(label=v["label"], note=v.get("note", ""), made="Fine-tuned" if v.get("tuned") else "Original") for k, v in MODELS.items() if k not in ("base", "full")})))
         # register first, then send the past; a chunk that arrives twice simply replaces itself
         self.hub.clients[ws] = q
         snap, path = self.engine.snapshot()
