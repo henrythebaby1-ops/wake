@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wake-view"
-version = "0.4.0"
+version = "0.5.0"
 description = "Turn your phone's camera into a live 3D world on your Mac"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,7 +12,7 @@ dependencies = [
   "mlx>=0.33",
   "mlx-mast3r @ git+https://github.com/Aedelon/mlx-mast3r@7951811a9a43f63fe26e095726f063de7c23fe63",
   "aiohttp>=3.10", "cryptography>=43", "huggingface-hub>=0.25", "numpy>=2", "onnxruntime>=1.20", "opencv-python-headless>=4.10",
-  "psutil>=6", "qrcode>=8", "safetensors>=0.4", "scipy>=1.14",
+  "manifold3d>=4", "mlx-lm>=0.32", "psutil>=6", "qrcode>=8", "safetensors>=0.4", "scipy>=1.14",
 ]
 
 [project.scripts]

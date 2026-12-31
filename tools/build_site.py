@@ -21,11 +21,13 @@ Non-commercial use only. The same licence applies to these changed files.
 rec, out, repo = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else ""
 web = Path(__file__).parent.parent / "wake/web"
 out.mkdir(parents=True, exist_ok=True)
-shutil.copytree(web, out / "web", dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.html"))
+shutil.copytree(web, out / "web", dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.html", "insomnia.js"))
 shutil.copy(rec, out / "walk.bin")
 html = (web / "viewer.html").read_text()
 html = html.replace('<html lang="en">', f'<html lang="en" data-replay="walk.bin" data-repo="{repo}">')
 html = html.replace("<title>Wake</title>", '<title>Wake: a live 3D world from your phone’s camera</title>\n<meta name="description" content="Wake turns a phone camera into a live 3D world on a Mac, and remembers what the camera has passed.">')
+make = '  <button id="make" onclick="location.href=\'insomnia\'">Make a model</button>\n'       # Insomnia's models run on the Mac, not in a browser
+assert make in html; html = html.replace(make, "")
 (out / "app.html").write_text(html)
 (out / "index.html").write_text((web / "home.html").read_text().replace('<html lang="en">', f'<html lang="en" data-repo="{repo}">'))
 for page in ("half.html", "share.html"): shutil.copy(web / page, out / page)

@@ -24,6 +24,7 @@ from aiohttp import WSMsgType, web
 
 from .engine import Engine
 from .gallery import Gallery
+from .insomnia import Insomnia
 from .wire import chunk_message, finish_messages, messages, pack
 from .model import CACHE, MODELS
 
@@ -249,8 +250,8 @@ class App:
         self.hub = Hub(asyncio.get_running_loop())
         self.engine = Engine(self.hub.engine_event, self.args.model)
         if self.args.record: self.hub.record = []; self.engine.detail = 3.1
-        mac = web.Application(client_max_size=24 << 20); gallery = Gallery(self.args.gallery, self.local, self.key)
-        mac.add_routes([web.get("/", self.viewer), web.get("/ws", self.ws), web.get("/qr.svg", self.qr), web.get("/world.ply", self.save), web.static("/web", WEB), web.get("/half", lambda r: self.half(r, self.local)), *gallery.routes(True)])
+        mac = web.Application(client_max_size=100 << 20); gallery = Gallery(self.args.gallery, self.local, self.key)
+        mac.add_routes([web.get("/", self.viewer), web.get("/ws", self.ws), web.get("/qr.svg", self.qr), web.get("/world.ply", self.save), web.static("/web", WEB), web.get("/half", lambda r: self.half(r, self.local)), *gallery.routes(True), *Insomnia(self.local).routes()])
         ph = web.Application(client_max_size=24 << 20)
         ph.add_routes([web.get("/logo.svg", lambda _: web.FileResponse(WEB / "logo.svg")), web.get("/apple.png", lambda _: web.FileResponse(WEB / "icons/apple.png")), web.get("/", self.phone), web.post("/frame", self.frame), web.post("/sound", self.sound), web.get("/half", lambda r: self.half(r, self.key)), web.static("/web", WEB), *gallery.routes(False)])
         for app, host, port, tls in ((mac, "127.0.0.1", self.args.port, None), (ph, "0.0.0.0", self.args.phone_port, certificate(self.ip))):

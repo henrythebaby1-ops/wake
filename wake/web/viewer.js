@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { guide, save } from './guide.js'
 import { modeler } from './model.js'
+import { guesser } from './guess.js'
 import { player, soundOf } from './replay.js'
 T.ColorManagement.enabled = false
 const $ = id => document.getElementById(id), replay = document.documentElement.dataset.replay     // set on the website
@@ -107,7 +108,7 @@ let unit = 1, path = [], floors = [], floor = -1.4, chunks = new Map(), poses = 
 const egoP = V(), egoQ = new T.Quaternion(), fwd = V()
 const flip = new T.Matrix4().makeScale(1, -1, -1)     // camera axes: y down, z forward -> three's y up, z back
 function clear() {
-  stroll.forget(); way.clear(); deck.clear(); newest = null; strip(); veils = null; $('finish').hidden = true
+  stroll.forget(); way.clear(); deck.clear(); newest = null; strip(); hunch.clear(); veils = null; $('finish').hidden = true
   chunks.forEach(drop)
   chunks.clear(); path = []; floors = []; poses = []; pose = null; hasEgo = false; ego.visible = foot.visible = false; total = 0; floor = -1.4; drawTrail()
 }
@@ -121,7 +122,7 @@ function addChunk(h, buf, at) {
   const mesh = new T.Points(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: cloudVS, fragmentShader: cloudFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, rad: { value: h.rad }, grow: { value: 1 }, born: { value: calm ? -99 : U.now.value }, reach: { value: Math.max(ext.z, .01) }, ms: { value: 1 }, photo: { value: 0 }, lens: { value: new T.Vector2(...h.lens || [1, 1]) }, tex: { value: new T.Vector2(1, 1) }, shot: { value: blank }, gain: { value: V(...h.gain || [1, 1, 1]) } } }))
   mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(h.m); mesh.frustumCulled = false
   const c = { h, mesh, at: old ? old.at : deck.tick(), n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); chunks.set(h.id, c); world.add(mesh); total += h.n
-  $('finish').hidden = chunks.size < 6; if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
+  hunch.tell(); $('finish').hidden = chunks.size < 6; if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
   // floor height near the camera, for the trail
   if (h.n > 500) {
     const p = V(), o = V().setFromMatrixPosition(mesh.matrix), ys = []
@@ -362,6 +363,7 @@ const way = guide({
   over, cam, get chunks() { return chunks }, get path() { return path }, get floors() { return floors }, get floor() { return floor }, get unit() { return metre() },      // one metre, judging by how high a phone is held
   me: () => ({ p: hasEgo ? egoP : path.at(-1) || egoP, q: egoQ }), inside: () => rig.eyes > .5, dark: () => dark.matches, toast: m => toast(m), tell: g => deck.re.on || send({ do: 'guide', guide: g })
 })
+const hunch = guesser({ gl, world, U, chunks, skins, cam, replay, blank: () => 0, get unit() { return unit }, get path() { return path }, get floor() { return floor }, eyes: () => rig.eyes, playing: () => deck.re.on, toast: m => toast(m) })
 let last = performance.now()
 function frame(now) {
   requestAnimationFrame(frame); const ms = now - last, dt = Math.min(ms / 1000, .1); last = now; U.now.value = now / 1000; govern(ms); fit()
@@ -530,7 +532,7 @@ async function play(url) {
   }
   note('End of the walk. Look around.')
 }
-window.wake = { metre, stroll, maker, strike, deck, skins, unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
+window.wake = { hunch, metre, stroll, maker, strike, deck, skins, unpack, cam, way, film, get S() { return S }, path: () => path, gov, rig, gl, rt, U, world, over, postScene, chunks, setMode, behind, get total() { return total } }
 // install as an app
 let offer = null
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; $('install').hidden = false })

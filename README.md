@@ -28,6 +28,7 @@ The Mac app isn't notarized by Apple, so macOS blocks the first opening. Open it
 - **Walk**: press **Walk** (or `5`) to move through your world like a game. `W A S D` or the arrow keys walk, the mouse looks, `Shift` runs, `Space` jumps, and walls stop you.
 - **Sleep**: put the phone on something that moves, such as a cart, a robot vacuum or a bike mount, and tap once. The phone's screen goes dark and it maps by itself. It stops after three minutes without movement. Double-tap to wake it.
 - **Half Awake**: look around real streets, zoom from close up to a "tiny planet", and move along the street. **Turn** makes your own round view: turn on the spot and the phone's pictures are joined. **Views** is the shared gallery.
+- **Insomnia** (Mac only): press **Make a model**. **Words** turns a description into a solid model with sliders; it starts from 32 built-in designs and a small language model changes or writes the rest, so it is best at clear shapes. **Picture** makes a model from a photo of one object, and guesses the sides the photo doesn't show. **CAD file** repairs an STL or OBJ: it closes holes, turns faces the right way and removes doubled ones (export STEP files as STL first). Save as STL or OBJ. The first use downloads the models: about 3 GB for words, 1.9 GB for pictures.
 - **Screen share**: press a button on the computer, type the code on the phone, and see the computer's screen.
 - **Videos**: use a video from the phone's gallery or the computer in place of the live camera.
 
@@ -36,6 +37,8 @@ The Mac app isn't notarized by Apple, so macOS blocks the first opening. Open it
 **Replay**: walk through it again from any moment, with the camera picture and the sound, while you look around freely. The world builds up again as the phone saw it. Play it at half, double or four times the speed. Mapping carries on in the meantime. The recording lives in the open page and is gone when you close or reload it, unless you press **Save world**, which puts it in the file.
 
 **Realistic**: when the phone stops for a few seconds, Wake lines all its photos up with each other, fuses their depth into one continuous surface, and lays the sharpest photo over each part of it. The live points are replaced when it is ready (about 25 s after a 46 m walk on an M1, and about 30 s for a 20 s walk on the website). Press **Realistic** to switch between the two. The Mac version also has **Best quality** in **Details**: a second, much larger model measures every view again first. That takes a few minutes, and its first use downloads 3.8 GB.
+
+**Guess missing** (Mac only): AI paints in walls, floors and other parts the camera never saw. It looks around from where the phone stood, picks up to eight views with the most holes and takes about 4 seconds for each on an M1. Everything it adds has purple stripes, because it is made up. Press the button again to hide it. Guesses are left out of saved worlds and exports. The first use downloads a 208 MB model.
 
 The viewer also has a **map** you can pin places on, **GPS** with 3D arrows to a pin on both the computer and the phone, and **Save world** and **Open world**. GPS here means guidance inside the mapped place. It doesn't use satellites, and its distances are estimates.
 
@@ -156,6 +159,8 @@ The check makes mistakes in both directions, so look at what people share before
 
 ## Licences
 
-The model weights download from their authors and are not in this repository. [VGGT-1B](https://huggingface.co/facebook/VGGT-1B) by Meta is **CC BY-NC 4.0**, the other models are **CC BY-NC-SA 4.0: non-commercial use only**. [MASt3R](https://github.com/naver/mast3r) and [DUNE](https://github.com/naver/dune) are by Naver Labs Europe, mlx-mast3r is Apache-2.0. three.js, PeerJS and CLIP are MIT, and the picture check's other model, [vit-base-nsfw-detector](https://huggingface.co/AdamCodd/vit-base-nsfw-detector), is Apache-2.0. Street pictures belong to their Panoramax contributors, who are named in the viewer.
+The model weights download from their authors and are not in this repository. [VGGT-1B](https://huggingface.co/facebook/VGGT-1B) by Meta is **CC BY-NC 4.0**, the other mapping models are **CC BY-NC-SA 4.0: non-commercial use only**. [MASt3R](https://github.com/naver/mast3r) and [DUNE](https://github.com/naver/dune) are by Naver Labs Europe, mlx-mast3r is Apache-2.0. three.js, PeerJS and CLIP are MIT, and the picture check's other model, [vit-base-nsfw-detector](https://huggingface.co/AdamCodd/vit-base-nsfw-detector), is Apache-2.0. Street pictures belong to their Panoramax contributors, who are named in the viewer.
+
+Guess missing uses [LaMa](https://github.com/advimman/lama) (Apache 2.0). Insomnia uses [TripoSR](https://github.com/VAST-AI-Research/TripoSR) (MIT), [IS-Net](https://github.com/xuebinqin/DIS) (Apache 2.0), [Qwen3.5-4B](https://huggingface.co/mlx-community/Qwen3.5-4B-MLX-4bit) (Apache 2.0) and [Manifold](https://github.com/elalish/manifold) (Apache 2.0).
 
 The website serves browser versions of the small and base models under the same non-commercial licence.
