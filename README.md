@@ -94,7 +94,8 @@ Everything can be done from the keyboard: `Tab` to move between controls, arrow 
 | **Lucid** | The same, larger pictures | Finer detail, about half the speed |
 | **Dreaming** | DuneMASt3R base, original | Steadier shapes. Walk slowly |
 | **Null** (Mac only) | Full MASt3R, original | The most exact and the slowest |
-| Small (Mac only) | DuneMASt3R small, original | Long corridors |
+| **Sleepwalk**, beta (Mac only) | Wake, trained further | Corridors and places full of gaps, such as railings and shelves |
+| Small (Mac only) | DuneMASt3R small, original | Exact paths in long corridors |
 
 ### What fine-tuning changed
 
@@ -106,10 +107,30 @@ Wake's small model was trained for 1,200 more steps, in three rounds, on [TUM RG
 | Camera turn error, two real rooms | 2.6° | 1.1° |
 | Path error in the app, office (7.8 m) | 19 cm | 7 cm |
 | Path error in the app, cabinet (5.6 m) | 16 cm | 10 cm |
-| Lost its place, longer real walk (14.4 m) | 50% of the time | 6% of the time |
 | Path error, computer-made corridor (27.5 m) | **8 cm** | 41 cm |
 
-It learned from room-sized recordings, so the original is still better in the long corridor. The two test rooms come from the same collection as part of the training data, filmed with similar cameras. Each path test is a single run.
+It learned from room-sized recordings, so the original is still better in the long corridor. The two test rooms come from the same collection as part of the training data, filmed with similar cameras. These path tests are single runs.
+
+On a longer, harder real walk (14.4 m) results swing from run to run: in repeated runs Wake lost its place between 7% and 65% of the time. An earlier version of this page said 6%, which was one lucky run.
+
+### Sleepwalk: corridors and gaps
+
+A fourth round of 750 steps added 14 computer-made places with exact depth: long corridors, railings, open shelves, window openings, table legs and plants. Tested on places it never trained on:
+
+| | Wake | Sleepwalk |
+|---|---|---|
+| Depth error, new corridor | 2.8% | 2.0% |
+| Depth error, place full of gaps | 5.3% | 4.2% |
+| Points beside an opening that are wrong, new corridor | 46% | 39% |
+| Path error in the app, long hallway (27.5 m), 2 runs each | 41-42 cm | 30 cm |
+| Path error in the app, cabinet (5.6 m), 2 runs each | 10-11 cm | 11-13 cm |
+| Path error in the app, longer real walk (14.4 m), 3 runs each | 75-135 cm | 80-215 cm |
+
+It is not the default because of that last row. In the long hallway the original Small still follows the path best (8 cm, one run).
+
+### Wake Nap: a compact version on Hugging Face
+
+[Wake Nap](https://huggingface.co/C0derNoobie/wake-nap) is an 18 MB cut-down version of Wake's fine-tuning, with a short script that turns two photos into a 3D point cloud. The weights are open for non-commercial use.
 
 ### Speed and memory
 

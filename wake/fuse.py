@@ -287,7 +287,7 @@ def solid(kfs, p, r):
     colour of its surface, nine numbers a point, and spots of air that the camera looked straight through."""
     none = (np.zeros((0, 9), np.float32), np.zeros((0, 3), np.float32)); views = [View(k) for k in kfs]; views = [v for v in views if (v.z > 0).any() and np.linalg.norm(v.c - p) < 12 * r and ((v.local(p[None])[0, 2]) > 0)]
     if not views: return none
-    g = Grid(views, 1.3, 30000, (p, r))
+    g = Grid(views, 1.3 if GPU else 1.7, 30000, (p, r))
     if not len(g.keys): return none
     for i, v in enumerate(views): g.add(v); yield .6 * (i + 1) / len(views)
     g.close(); V, F = g.mesh()

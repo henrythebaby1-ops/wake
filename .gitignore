@@ -12,3 +12,4 @@ __pycache__/
 !wake/names.npz
 /dist/
 /build/
+hf-wake-nap/*.safetensors
