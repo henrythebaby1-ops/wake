@@ -34,7 +34,7 @@ async function start({ model, py }) {
   const python = (async () => {
     const { loadPyodide } = await import(PY + 'pyodide.mjs'), p = await loadPyodide({ indexURL: PY }); await p.loadPackage(['numpy', 'opencv-python'], { messageCallback: () => {} })
     p.FS.mkdirTree('/app/wake'); p.FS.writeFile('/app/wake/__init__.py', '')
-    for (const [to, from] of [['wake/engine.py', py.engine], ['wake/wire.py', py.wire], ['wake/fuse.py', py.fuse], ['web.py', py.web]]) { const r = await fetch(from); if (!r.ok) throw Error(from); p.FS.writeFile('/app/' + to, await r.text()) }
+    for (const [to, from] of [['wake/engine.py', py.engine], ['wake/wire.py', py.wire], ['wake/fuse.py', py.fuse], ['wake/coach.py', py.coach], ['web.py', py.web]]) { const r = await fetch(from); if (!r.ok) throw Error(from); p.FS.writeFile('/app/' + to, await r.text()) }
     p.runPython('import sys; sys.path.insert(0, "/app")'); return p
   })()
   const first = weights(model + 'small/', progress); first.catch(() => {}); const p = await python; let net = null, now = '', early = first
@@ -55,7 +55,7 @@ async function loop() {
 onmessage = ({ data: d }) => {
   if (d.type === 'start') start(d).catch(e => { console.error(e); tell('fail', { why: String(e.message || e) }) })
   else if (!app) return d.type === 'frame' && tell('seen')
-  else if (d.type === 'frame') { try { app.frame(new Uint8Array(d.jpg), d.meta) } catch (e) { console.error(e) } tell('seen') }
+  else if (d.type === 'frame') { let c = ''; try { c = app.frame(new Uint8Array(d.jpg), d.meta) } catch (e) { console.error(e) } tell('seen', { coach: c ? JSON.parse(c) : null }) }
   else if (d.type === 'command') app.command(d.do, d.on ?? d.key)
   else if (d.type === 'debug') tell('debug', { path: JSON.parse(app.debug()) })
 }

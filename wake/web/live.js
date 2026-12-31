@@ -31,13 +31,13 @@ export async function live({ handle, binary, on }) {
   worker.onmessage = ({ data: d }) => {
     if (typeof d === 'string') return handle(JSON.parse(d))
     if (d instanceof ArrayBuffer) return binary(d)
-    if (d.type === 'seen') { waiting = Math.max(0, waiting - 1); reply({ state: ready ? state.state || 'waiting' : 'loading', keyframes: state.keyframes || 0, guide }) }
+    if (d.type === 'seen') { waiting = Math.max(0, waiting - 1); reply({ state: ready ? state.state || 'waiting' : 'loading', keyframes: state.keyframes || 0, guide, coach: d.coach }) }
     else if (d.type === 'stats') { state = JSON.parse(d.json); handle({ ...state, phone: !!conn?.open && performance.now() - heard < 3000 }) }
     else if (d.type === 'progress') on.progress(d.f, d.bytes)
     else if (d.type === 'ready') { if (!ready) { ready = true; on.ready() } }
     else if (d.type === 'fail') on.fail(d.why)
   }
-  worker.postMessage({ type: 'start', model: here('../model/'), py: { engine: here('py/engine.py'), wire: here('py/wire.py'), fuse: here('py/fuse.py'), web: here('py/web.py') } })
+  worker.postMessage({ type: 'start', model: here('../model/'), py: { engine: here('py/engine.py'), wire: here('py/wire.py'), fuse: here('py/fuse.py'), coach: here('py/coach.py'), web: here('py/web.py') } })
 
   await Promise.all([script(here('vendor/peerjs.min.js')), script(here('vendor/qrcode.js'))])
   const picture = data => {

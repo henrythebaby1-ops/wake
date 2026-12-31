@@ -185,7 +185,11 @@ class App:
         self.phone_id, self.phone_seen = who, now
         self.ingest(body, meta)
         s = self.engine
-        return web.json_response(dict(state=s.state if s.model else "loading", keyframes=len(s.kfs), points=int(s.points), guide=self.guide[1] if now - self.guide[0] < 2 else None))
+        return web.json_response(dict(state=s.state if s.model else "loading", keyframes=len(s.kfs), points=int(s.points), guide=self.guide[1] if now - self.guide[0] < 2 else None, coach=self.tips()))
+
+    def tips(self):
+        try: return self.engine.coach.advice() if self.engine.model and self.phone_id != "video" else None
+        except Exception: return None                               # advice must never stop the filming
 
     async def sound(self, req):
         """Mono 24 kHz mu-law from the phone that is filming. Passed on to the viewer, never written to disk."""

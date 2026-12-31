@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wake-view"
-version = "0.3.0"
+version = "0.4.0"
 description = "Turn your phone's camera into a live 3D world on your Mac"
 readme = "README.md"
 requires-python = ">=3.10"

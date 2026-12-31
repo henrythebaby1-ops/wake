@@ -23,6 +23,9 @@ The Mac app isn't notarized by Apple, so macOS blocks the first opening. Open it
 ## Programs
 
 - **Live**: film with the phone, see the world on the computer.
+- **Coach**: while you film, the phone tells you what to do next: slow down, speed up, turn on a light, look right, step around something that hides the floor. A round map in the corner shows what is scanned from above, with orange dots for gaps, and a net of blue squares lies on what is being measured. Tap the map to enlarge it, or switch it all off with **Tips**.
+- **Scan**: press **Scan** (or `G`) on the computer to see the grid on every surface, then click an object. Wake cuts it out of the room and makes a closed model of squares. Drag any point and its neighbours follow. Orange points are guesses for sides the camera never saw. Save it as OBJ (real squares, with colours) or STL (for 3D printing).
+- **Walk**: press **Walk** (or `5`) to move through your world like a game. `W A S D` or the arrow keys walk, the mouse looks, `Shift` runs, `Space` jumps, and walls stop you.
 - **Sleep**: put the phone on something that moves, such as a cart, a robot vacuum or a bike mount, and tap once. The phone's screen goes dark and it maps by itself. It stops after three minutes without movement. Double-tap to wake it.
 - **Half Awake**: look around real streets, zoom from close up to a "tiny planet", and move along the street. **Turn** makes your own round view: turn on the spot and the phone's pictures are joined. **Views** is the shared gallery.
 - **Screen share**: press a button on the computer, type the code on the phone, and see the computer's screen.
@@ -64,6 +67,7 @@ To try it without a phone: `./start.command --video some-walk.mov`
 | **Phone view** | Through the camera |
 | **Above** | The whole map |
 | **Free** | Wherever you like |
+| **Walk** | On foot, as in a game |
 
 Drag to look, scroll to zoom, right-drag to slide, `W A S D` to move, `Q` `E` for down and up, `B` to look behind. **Details** has the model choice, point size, and saving the world as a PLY file.
 

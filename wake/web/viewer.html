@@ -23,6 +23,7 @@
   <button id="home" hidden>Home</button>
   <button id="install" hidden>Install</button>
   <button id="mapButton">Map</button>
+  <button id="scan" aria-pressed="false">Scan</button>
   <button id="connect">Connect phone</button>
   <button id="fullscreen" aria-label="Full screen" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
   <button id="more" aria-expanded="false" aria-controls="panel">Details</button>
@@ -52,7 +53,7 @@
   </section>
   <section>
     <h2>Controls</h2>
-    <p class="keys" id="keys">Drag or use the arrow keys to look around. Scroll or press <kbd>+</kbd><kbd>-</kbd> to zoom, right-drag to slide. <kbd>1</kbd> to <kbd>4</kbd> pick a viewpoint. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd><kbd>E</kbd> go down and up, <kbd>B</kbd> looks behind, <kbd>F</kbd> fills the screen, <kbd>M</kbd> turns sound on or off, <kbd>Space</kbd> pauses a replay. Double-click a surface to orbit it.</p>
+    <p class="keys" id="keys">Drag or use the arrow keys to look around. Scroll or press <kbd>+</kbd><kbd>-</kbd> to zoom, right-drag to slide. <kbd>1</kbd> to <kbd>5</kbd> pick a viewpoint. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd><kbd>E</kbd> go down and up. In <b>Walk</b> the arrow keys move too, the mouse looks, <kbd>Shift</kbd> runs and <kbd>Space</kbd> jumps. <kbd>G</kbd> shows the scan grid, <kbd>B</kbd> looks behind, <kbd>F</kbd> fills the screen, <kbd>M</kbd> turns sound on or off, <kbd>Space</kbd> pauses a replay. Double-click a surface to orbit it.</p>
   </section>
 </aside>
 
@@ -73,6 +74,7 @@
     <button role="radio" data-mode="eyes" aria-checked="false">Phone view</button>
     <button role="radio" data-mode="top" aria-checked="false">Above</button>
     <button role="radio" data-mode="free" aria-checked="false">Free</button>
+    <button role="radio" data-mode="walk" aria-checked="false">Walk</button>
   </div>
   <button id="behind" aria-pressed="false">Look behind</button>
   <button id="finish" aria-pressed="false" hidden>Realistic</button>
@@ -121,6 +123,21 @@
     <div class="pair last"><button id="savePlan">Save map</button><button id="closeMap">Close</button></div>
   </div>
 </dialog>
+<dialog id="modeler" aria-labelledby="modelTitle">
+  <canvas id="modelView" tabindex="0" role="application" aria-label="Model. Drag a point to move it, drag elsewhere to turn. Comma and full stop pick a point, arrow keys move it."></canvas>
+  <div class="side">
+    <h2 id="modelTitle">Your model</h2>
+    <p id="modelSize" role="status"></p>
+    <p id="modelGuess"></p>
+    <label>Neighbours that follow a point<input type="range" id="modelSpread" min="0" max="6" step="1" value="2"></label>
+    <label>Size of the squares<select id="modelGrid"><option value="6">Large</option><option value="12" selected>Medium</option><option value="22">Small</option><option value="34">Very small</option></select></label>
+    <label>How far around to look<input type="range" id="modelReach" min="0.3" max="2.5" step="0.1" value="0.9"></label>
+    <label class="row"><span>Straight box</span><input type="checkbox" id="modelBox"></label>
+    <label class="row"><span>Scanned colours</span><input type="checkbox" id="modelColour" checked></label>
+    <div class="pair last"><button id="modelUndo" disabled>Undo</button><button id="modelObj">Save OBJ</button><button id="modelStl">Save STL</button><button id="modelDone" class="main">Done</button></div>
+  </div>
+</dialog>
+<i id="cross" aria-hidden="true" hidden></i>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="web/full.js"></script>
