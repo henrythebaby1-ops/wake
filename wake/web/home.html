@@ -50,6 +50,7 @@ a.card:hover{border-color:var(--soft)}.card h3{font-size:19px;font-weight:700}.c
 #models .card{padding:14px 16px}#models h3{font:400 16.5px/1.3 var(--mono);display:flex;align-items:center;gap:9px}#models h3 img{border-radius:6px}#models p{margin:8px 0 14px}.foot{display:flex;flex-wrap:wrap;gap:6px}
 .shot{display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--line);margin-top:22px}
 .mac{display:grid;grid-template-columns:1fr auto;gap:32px;align-items:center;background:var(--pale);border:1px solid var(--line);border-radius:12px;padding:28px 30px;margin-top:64px}.mac p{color:var(--soft);margin-top:6px;max-width:72ch}
+.idea{border:1px solid var(--line);border-radius:12px;background:var(--pale);padding:28px 30px;margin-top:28px;display:grid;gap:8px;justify-items:start}.idea p{color:var(--soft);max-width:72ch}.idea label{font-weight:600;margin-top:8px}.idea textarea{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--soft);border-radius:8px;padding:11px 13px;resize:vertical;margin-bottom:6px}
 footer{color:var(--soft);font-size:15px;padding:52px 0 56px;display:grid;gap:10px;max-width:90ch}
 @media(max-width:860px){.hero{grid-template-columns:1fr;gap:36px;padding:44px 0 48px}.mac{grid-template-columns:1fr;padding:22px}.ticket{height:250px}.stub{flex-basis:104px}.perf{right:96px}.body strong{font-size:38px}nav a.min{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
@@ -105,6 +106,8 @@ footer{color:var(--soft);font-size:15px;padding:52px 0 56px;display:grid;gap:10p
   </div>
 </section>
 <div class="mac" id="macapp"><div><h2>Wake for Mac</h2><p>Faster than the website, works without internet after its first start, and has more 3D models. Needs a Mac with Apple silicon. macOS will block it the first time, because it isn’t notarized by Apple: allow it in System Settings, under Privacy &amp; Security.</p></div><a class="btn go" id="dmg" href="#">Download for Mac</a></div>
+<form class="idea" id="idea"><h2>Suggest something</h2><p id="ideaNote">What should Wake do next? This opens your suggestion on GitHub, where you can check it and post it. It’s public, and you need a free GitHub account.</p>
+<label for="ideaText">Your idea</label><textarea id="ideaText" rows="3" maxlength="1500" required aria-describedby="ideaNote"></textarea><button class="btn go">Continue on GitHub</button></form>
 </main>
 <footer>
   <p>Live and Sleep need a computer with Chrome or Edge, and download about 250 MB the first time. Pictures and sound go straight from your phone to your computer and are never uploaded to a server. PeerJS’s free service only introduces the two devices.</p>
@@ -113,6 +116,10 @@ footer{color:var(--soft);font-size:15px;padding:52px 0 56px;display:grid;gap:10p
 </div>
 <script src="web/full.js"></script>
 <script>
+document.getElementById('idea').onsubmit = e => {
+  e.preventDefault(); const t = document.getElementById('ideaText').value.trim(); if (!t) return
+  open((document.documentElement.dataset.repo || 'https://github.com/henrythebaby1-ops/wake') + '/issues/new?' + new URLSearchParams({ title: 'Suggestion: ' + t.split('\n')[0].slice(0, 70), body: t }), '_blank', 'noopener')
+}
 const $ = i => document.getElementById(i), booth = $('booth'), ticket = booth.querySelector('.ticket'), stub = booth.querySelector('.stub'), calm = matchMedia('(prefers-reduced-motion:reduce)').matches
 const q = new URLSearchParams(location.search).get('as'); if (['computer', 'phone', 'test'].includes(q)) location.replace(q === 'phone' ? 'phone.html' : 'app.html?as=' + q)     // links from before there was a home page
 const repo = document.documentElement.dataset.repo; $('code').href = repo; $('dmg').href = repo + '/releases/latest/download/Wake.dmg'
