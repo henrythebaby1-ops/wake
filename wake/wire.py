@@ -35,7 +35,7 @@ def finish_messages(p):
     if p.get("fill") is not None:                                   # smooth guesses where no picture reached
         v, c, f, look = p["fill"]; lo = v.min(0); size = np.maximum(v.max(0) - lo, 1e-6); n = len(v); q = np.zeros((n, 4), np.uint16); q[:, :3] = np.round((v - lo) / size * 65535)
         im, uv, on = look or (None, None, np.zeros(n, bool)); jpg = b"" if im is None else cv2.imencode(".jpg", im[..., ::-1], [1, 90])[1].tobytes()        # the texture carried on from around them
-        yield pack(dict(type="fill", nv=n, nt=len(f), lo=lo.tolist(), size=size.tolist(), jpg=len(jpg)), q.tobytes(), np.c_[c, on * 255].astype(np.uint8).tobytes(), f.astype(np.uint32).tobytes(), b"" if im is None else np.round(np.clip(uv, 0, 1) * 65535).astype(np.uint16).tobytes(), jpg)
+        yield pack(dict(type="fill", closed=bool(p.get("closed")), nv=n, nt=len(f), lo=lo.tolist(), size=size.tolist(), jpg=len(jpg)), q.tobytes(), np.c_[c, on * 255].astype(np.uint8).tobytes(), f.astype(np.uint32).tobytes(), b"" if im is None else np.round(np.clip(uv, 0, 1) * 65535).astype(np.uint16).tobytes(), jpg)
     yield json.dumps(dict(type="finished"))
 
 

@@ -31,11 +31,11 @@ def side(az):
 
 
 class Coach:
-    def __init__(self, engine): self.e = engine; self.coma = False; self.clear()
+    def __init__(self, engine): self.e = engine; self.coma = self.sleepy = False; self.clear()
 
     def clear(self):
         self.poses, self.spins = deque(maxlen=90), deque(maxlen=90); self.light = 128.; self.plan = None; self.gaps = []; self.ring = [0] * RING; self.at = 0.; self.count = -1; self.map = None; self.sent = self.edition = 0
-        self.told, self.now, self.since, self.still, self.pace = {}, None, 0., time.time(), 0.; self.metre = self.level = None; self.up = False; self.quiet = 0.; self.held = []; self.lock, self.maybe, self.seen_at = None, None, None; self.known, self.target, self.aimed, self.rush, self.held_q, self.found = [], None, None, 0., None, 0.
+        self.told, self.now, self.since, self.still, self.pace = {}, None, 0., time.time(), 0.; self.metre = self.level = None; self.up = False; self.quiet = 0.; self.held = []; self.lock, self.maybe, self.seen_at = None, None, None; self.full = 0.; self.known, self.target, self.aimed, self.rush, self.held_q, self.found = [], None, None, 0., None, 0.
 
     # ---------------------------------------------------------------- every video frame
     def frame(self, fr, pose=None):
@@ -168,7 +168,7 @@ class Coach:
 
     # ---------------------------------------------------------------- Coma: one object, from every side
     def focus(self, on):
-        self.coma = bool(on); self.lock = self.maybe = self.seen_at = None
+        self.coma = bool(on); self.sleepy &= not self.coma; self.lock = self.maybe = self.seen_at = None
 
     def _hold(self, now):
         """Settle on the object in the middle of the picture. It is remembered relative to a keyframe, so it moves along when the map is corrected."""
@@ -222,6 +222,43 @@ class Coach:
         if min(step) > 1 and min(step) < SIDES // 2: return ("round", f"Keep walking to the {w}, looking at {it}"), None
         return ("round", f"Walk around {it} to the {w}"), None
 
+    # ---------------------------------------------------------------- Sleepy: a whole room, from the middle
+    def nod(self, on): self.sleepy = bool(on); self.coma &= not self.sleepy; self.full = 0.
+
+    def room(self):
+        """Which directions have been filmed: walls, floor and ceiling, each as a string of sides."""
+        if not self.sleepy: return None
+        with self.e.lock: K = [(k.M[:3, :3] / np.cbrt(np.linalg.det(k.M[:3, :3])), k.wh[0] / 2 / k.f, k.wh[1] / 2 / k.f) for k in self.e.kfs]
+        out = {}; az = (np.arange(SIDES) + .5) * 2 * np.pi / SIDES
+        for name, el in (("walls", 0), ("floor", -48), ("ceiling", 42)):
+            c, s = np.cos(np.radians(el)), np.sin(np.radians(el)); d = np.stack([np.sin(az) * c, np.full(SIDES, s), -np.cos(az) * c], 1); got = np.zeros(SIDES, int)
+            for R, w, h in K: q = d @ R; got |= (q[:, 2] > .05) & (abs(q[:, 0]) < .97 * w * q[:, 2]) & (abs(q[:, 1]) < .97 * h * q[:, 2])
+            out[name] = "".join(map(str, got))
+        n = {k: v.count("1") for k, v in out.items()}; done = n["walls"] >= SIDES - 1 and n["floor"] >= SIDES - 2 and n["ceiling"] >= SIDES - 2
+        return dict(out, got=sum(n.values()), of=3 * SIDES, done=done, ready=bool(self.full))
+
+    def _room(self, now):
+        """What to do next to film the whole room. When everything is filmed, Wake puts it together by itself."""
+        r = self.room()
+        if r["done"]:
+            if not self.full: self.full = now; self.e.asked = True
+            return ("done", "Got the whole room. Putting it together"), None
+        if not self.poses: return ("round", "Hold the phone level and turn slowly"), None
+        M = self.poses[-1][1]; look = M[:3, 2] / np.linalg.norm(M[:3, 2]); here = np.arctan2(look[0], -look[2]) / (2 * np.pi) * SIDES; el = float(np.degrees(np.arcsin(np.clip(look[1], -1, 1))))
+        for name, at, words in (("walls", 0, "wall"), ("floor", -48, "floor"), ("ceiling", 42, "ceiling")):
+            open_ = [i for i, c in enumerate(r[name]) if c == "0"]
+            if len(open_) <= (1 if name == "walls" else 2): continue
+            off = [((i + .5 - here + SIDES / 2) % SIDES) - SIDES / 2 for i in open_]; j = int(np.argmin([abs(o) - (.8 if o > 0 else 0) for o in off])); o = off[j]; a = (open_[j] + .5) * 2 * np.pi / SIDES; c, s = np.cos(np.radians(at)), np.sin(np.radians(at))
+            way = M[:3, 3] + np.array([np.sin(a) * c, s, -np.cos(a) * c]) * (self.metre or 1.)
+            if at == 0 and el < -22: t = "Point up at the wall"
+            elif at == 0 and el > 22: t = "Point down at the wall"
+            elif at < 0 and el > -28: t = "Now the floor. Point down"
+            elif at > 0 and el < 22: t = "Now the ceiling. Point up"
+            elif abs(o) > 4: t = f"Turn all the way round. Some of the {words} is missing there"
+            else: t = f"Turn slowly to the {'right' if o > 0 else 'left'}, with small steps"
+            return ("round", t), way
+        return ("round", "Keep turning slowly"), None
+
     def _draw(self, kfs, c, hue, h, ij, solid, ground, lo, g, W, H):
         """The scan from above in its own colours, for the corner of the phone's screen."""
         i = (h > -.3) & (h < 1.9); w = np.exp(2.5 * h[i])[:, None].astype(np.float32); im = np.zeros((H, W, 4), np.float32); np.add.at(im, (ij[i, 1], ij[i, 0]), np.concatenate([hue[i] * w, w], 1))
@@ -264,6 +301,7 @@ class Coach:
         elif self.pace > 1 and now - self.rush > .6: say = ("fast", "Turn slower" if fast[0] >= fast[1] else "Walk slower")
         elif len(e.kfs) < 3: say = ("start", "Take a step sideways to begin")
         elif self.coma: say, way = self._object(now)
+        elif self.sleepy: say, way = self._room(now)
         elif share > .55: say = ("blind", "I can’t read this. Show an edge or some detail")
         else:
             g = self._around(now) or self._gap(now)
@@ -275,7 +313,7 @@ class Coach:
         if self.now is None or say[0] == self.now[0] or self.now[0] in ("lost", "dark") or now - self.since > 2.4 or say[0] in ("lost", "fast", "dark"):
             if self.now is None or say[0] != self.now[0]: self.since = now
             self.now = (*say, way)
-        k, text, way = self.now; out = dict(kind=k, text=text, pace=round(float(min(self.pace, 2)), 2), blind=blind if k in ("spots", "blind") else [], left=self.missing(), coma=self.thing())
+        k, text, way = self.now; out = dict(kind=k, text=text, pace=round(float(min(self.pace, 2)), 2), blind=blind if k in ("spots", "blind") else [], left=self.missing(), coma=self.thing(), room=self.room())
         if self.poses:
             M = self.poses[-1][1]; out["net"] = net if e.state == "tracking" else None; out["at"] = [round(float(M[0, 3]), 3), round(float(M[2, 3]), 3)]
             if self.map and self.map["n"] != self.sent: out["map"] = self.map; self.sent = self.map["n"]

@@ -54,24 +54,24 @@ engine = Engine(emit, "small", threads=False)
 def load(): engine._ensure_model()
 
 
-line = deque()          # Coma: pictures waiting for their turn
+line = deque()          # Coma and Sleepy: pictures waiting for their turn
 
 
 def behind(): return line[-1][2] - line[0][2] if line else 0.              # seconds of video still to look at
 
 
 def frame(jpg, meta):
-    """Look at a picture at once, or, while scanning an object, put it in line so that no side is skipped."""
+    """Look at a picture at once, or, while scanning an object or a room, put it in line so that no side is skipped."""
     now = time.time(); engine.arrive.append(now); meta = json.loads(meta)
-    if not engine.coach.coma:
+    if not (engine.coach.coma or engine.coach.sleepy):
         line.clear(); engine.apart = 0.; engine._see((jpg.to_py(), meta))
-    elif not engine.wanted:                 # while someone waits for the model, the pictures so far are enough
+    elif not (engine.wanted or engine.coach.sleepy and engine.coach.full):                 # while someone waits for the model, the pictures so far are enough
         line.append((bytes(jpg.to_py()), meta, now))
         if len(line) > 600: thin = list(line)[::2]; line.clear(); line.extend(thin)
     if meta.get("device") == "video": return ""
     try:
         say = engine.coach.advice(); late = behind()
-        if engine.coach.coma and late > 5: say.update(kind="slow", text="Hold still. Your computer is catching up"); say.pop("dir", None)
+        if (engine.coach.coma or engine.coach.sleepy) and late > 5: say.update(kind="slow", text="Hold still. Your computer is catching up"); say.pop("dir", None)
         return json.dumps(say)
     except Exception as e: print("coach", repr(e)); return ""
 
@@ -80,7 +80,7 @@ def follow():
     """Track the waiting pictures in order, up to the next one that has to be mapped."""
     t = time.time()
     while line and not engine._wanted() and time.time() - t < .08:
-        n = len(line); engine.apart = 8. if engine.wanted else 6.5
+        n = len(line); engine.apart = 21. if engine.coach.sleepy else 8. if engine.wanted else 6.5
         for _ in range((n > 8) + (n > 40)):
             if engine.lost == 0: line.popleft()                 # every second or third one will do when there is a queue
         engine._see(line.popleft())
@@ -129,6 +129,7 @@ def command(do, on=None):
     if do == "reset": line.clear(); engine.reset()
     elif do == "finish": engine.asked = True
     elif do == "coma": engine.coach.focus(on)
+    elif do == "sleepy": engine.coach.nod(on)
     elif do == "object": engine.wanted = True
     elif do == "carve": engine.carve = bool(on)
     elif do == "model": engine.set_model(on)

@@ -169,6 +169,7 @@ class App:
                 elif d.get("do") == "best": self.engine.best = self.engine.asked = bool(d.get("on"))
                 elif d.get("do") == "model": self.engine.set_model(d.get("key"))
                 elif d.get("do") == "coma": self.engine.coach.focus(d.get("on"))
+                elif d.get("do") == "sleepy": self.engine.coach.nod(d.get("on"))
                 elif d.get("do") == "object": self.engine.wanted = True
                 elif d.get("do") == "carve": self.engine.carve = bool(d.get("on"))
         finally:
