@@ -9,7 +9,7 @@
 import cv2
 import numpy as np
 
-from . import weave
+from . import room, weave
 
 try:
     import mlx.core as mx
@@ -141,10 +141,11 @@ def exp7(x):
     M = np.eye(4); M[:3, :3] = np.exp(x[6]) * cv2.Rodrigues(x[3:6].astype(np.float64))[0]; M[:3, 3] = x[:3]; return M
 
 
-def align(kfs, rounds=12, lens=False):
+def align(kfs, rounds=12, lens=False, start=None, hold=None):
     """Move all keyframes together so that every feature lands where the other views saw it (as in MASt3R-SLAM's global
     optimisation: reprojection and depth, over neighbours and revisited places). A generator; returns the new matrices.
-    lens: also solve for the focal length all views share, which a walk around an object pins down; align.lens is the factor."""
+    lens: also solve for the focal length all views share, which a walk around an object pins down; align.lens is the factor.
+    start: matrices to begin from; hold: (metres, radians, size) each view may stray from there, for when the motion sensors know better."""
     sift = cv2.SIFT_create(1400, contrastThreshold=.02); n = len(kfs); feats = []
     for i, k in enumerate(kfs):
         g = cv2.cvtColor(cv2.resize(cv2.imdecode(np.asarray(k.jpg), 1), k.wh, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY); kp, d = sift.detectAndCompute(g, None); h, w = k.pts.shape[:2]
@@ -152,10 +153,10 @@ def align(kfs, rounds=12, lens=False):
         p = np.array([q.pt for q in kp], np.float32); ix = np.clip(((p + .5) * [w / k.wh[0], h / k.wh[1]]).astype(int), 0, [w - 1, h - 1]); ok = k.ok[ix[:, 1], ix[:, 0]] if k.ok.shape == (h, w) else np.ones(len(p), bool)
         d = d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-6); feats.append((p[ok], np.sqrt(np.abs(d[ok]) / np.maximum(np.abs(d[ok]).sum(1, keepdims=True), 1e-6)).astype(np.float32), k.pts[ix[ok, 1], ix[ok, 0]].astype(np.float64)))
         if i % 8 == 0: yield .3 * i / n
-    M = [k.M.astype(np.float64).copy() for k in kfs]; return (yield from _settle(kfs, feats, M, rounds, lens))
+    M = [m.astype(np.float64).copy() for m in (start or [k.M for k in kfs])]; return (yield from _settle(kfs, feats, M, rounds, lens, hold))
 
 
-def _settle(kfs, feats, M, rounds, lens):
+def _settle(kfs, feats, M, rounds, lens, hold=None):
     """One round of matching and moving, for align."""
     n = len(kfs); c = np.array([m[:3, 3] for m in M]); look = np.array([m[:3, 2] / np.linalg.norm(m[:3, 2]) for m in M]); reach = np.array([np.median(k.pts[..., 2]) * np.cbrt(np.linalg.det(m[:3, :3])) for k, m in zip(kfs, M)])
     pairs = {(i, j) for i in range(n) for j in (i + 1, i + 2, i + 3, i + 5) if j < n}
@@ -177,7 +178,7 @@ def _settle(kfs, feats, M, rounds, lens):
         e = inl.ravel()[:160]; links += [(i, j, xi[i_[e]], pj[j_[e]], xj[j_[e], 2]), (j, i, xj[j_[e]], pi[i_[e]], xi[i_[e], 2])]
     if len(links) < n: return None
     I = np.concatenate([np.full(len(l[2]), l[0]) for l in links]); J = np.concatenate([np.full(len(l[2]), l[1]) for l in links]); X = np.concatenate([l[2] for l in links]); px = np.concatenate([l[3] for l in links]).astype(np.float64); zz = np.concatenate([l[4] for l in links])
-    L = np.concatenate([np.full(len(l[2]), t) for t, l in enumerate(links)]); li, lj = np.array([l[0] for l in links]), np.array([l[1] for l in links]); foc = np.array([k.f for k in kfs])[J]; mid = np.array([k.wh for k in kfs])[J] / 2; M = np.stack(M); size = float(np.median(reach)); first = None; bend = 0.; X0, foc0 = X, foc; align.lens = 1.
+    L = np.concatenate([np.full(len(l[2]), t) for t, l in enumerate(links)]); li, lj = np.array([l[0] for l in links]), np.array([l[1] for l in links]); foc = np.array([k.f for k in kfs])[J]; mid = np.array([k.wh for k in kfs])[J] / 2; M = np.stack(M); size = float(np.median(reach)); M0 = M.copy(); first = None; bend = 0.; X0, foc0 = X, foc; align.lens = 1.
     for it in range(rounds):
         yield .8 + .2 * it / rounds
         if lens: X = X0 * [np.exp(-bend), np.exp(-bend), 1]; foc = foc0 * np.exp(bend)
@@ -188,6 +189,11 @@ def _settle(kfs, feats, M, rounds, lens):
         B = np.stack([np.bincount(L, (Jw[:, :, a] * Jc[:, :, b]).sum(1), len(links)) for a in range(7) for b in range(7)], 1).reshape(-1, 7, 7); g = np.stack([np.bincount(L, (Jw[:, :, a] * e).sum(1), len(links)) for a in range(7)], 1)
         H = np.zeros((n, 7, n, 7)); r = np.zeros((n, 7)); np.add.at(H, (li, slice(None), li), B); np.add.at(H, (lj, slice(None), lj), B); np.add.at(H, (li, slice(None), lj), -B); np.add.at(H, (lj, slice(None), li), -B); np.add.at(r, li, g); np.add.at(r, lj, -g)
         H = H.reshape(7 * n, 7 * n); H[np.arange(7 * n), np.arange(7 * n)] += 1e-3 * np.diag(H) + 1e-6; H[np.arange(7), np.arange(7)] += 1e12
+        if hold is not None:
+            for i in range(n):
+                s0, s1 = np.cbrt(np.linalg.det(M0[i][:3, :3])), np.cbrt(np.linalg.det(M[i][:3, :3])); q_ = M[i][:3, 3]; Jh = np.zeros((7, 7)); Jh[:3, :3] = np.eye(3); Jh[:3, 3:6] = [[0, q_[2], -q_[1]], [-q_[2], 0, q_[0]], [q_[1], -q_[0], 0]]; Jh[:3, 6] = q_; Jh[3:6, 3:6] = np.eye(3); Jh[6, 6] = 1
+                far = np.r_[q_ - M0[i][:3, 3], cv2.Rodrigues((M[i][:3, :3] / s1) @ (M0[i][:3, :3] / s0).T)[0].ravel(), np.log(s1 / s0)]; wh = np.array([hold[0], hold[0] / 3, hold[0], hold[1], hold[1], hold[1], hold[2]]) ** -2. * hold[3]
+                H[7 * i:7 * i + 7, 7 * i:7 * i + 7] += Jh.T @ (Jh * wh[:, None]); r[i] += Jh.T @ (wh * far)
         if lens:                                                    # one more unknown: a longer lens narrows every view and magnifies every picture
             jl = np.einsum("nab,nb->na", D @ M[I][:, :3, :3], X * [-1, -1, 0]); jl[:, 0] += q[:, 0] / z * foc / 1.5; jl[:, 1] += q[:, 1] / z * foc / 1.5; jw = jl * w[:, None]
             c_ = np.stack([np.bincount(L, (Jc[:, :, a] * jw).sum(1), len(links)) for a in range(7)], 1); C = np.zeros((n, 7)); np.add.at(C, li, c_); np.add.at(C, lj, -c_); C[0] = 0; hl = (jw * jl).sum()
@@ -230,6 +236,10 @@ def spread(vals, known, a, b, n, rounds):
     for _ in range(rounds):
         for x in range(vals.shape[1]): vals[free, x] = (np.bincount(ea, vals[eb, x], n) / c)[free]
     return vals
+
+
+def normals(P, F):
+    e = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]); n = np.stack([np.bincount(F.ravel(), np.repeat(e[:, x], 3), len(P)) for x in range(3)], 1); return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
 
 def patch(V, F, tone, typical, step, most=1.1):
@@ -331,7 +341,7 @@ def solid(kfs, p, r):
     return np.c_[V, nv, np.clip(hue, 0, 255)][near].astype(np.float32), L[(past >= 3) & (past > 2 * hit)].astype(np.float32)
 
 
-def finish(kfs, depths=None, detail=2.4, most=45000):
+def finish(kfs, depths=None, detail=2.4, most=45000, closed=False):
     """A generator: yields progress, returns ([(keyframe id, points in its camera frame, colour offsets, triangles)], grid)."""
     views = [View(k, depths.get(k.id) if depths else None) for k in kfs]; views = [v for v in views if (v.z > 0).any()]
     g = Grid(views, detail, most)
@@ -386,8 +396,11 @@ def finish(kfs, depths=None, detail=2.4, most=45000):
     if len(bare):                                                   # known shape without a picture keeps its shape
         u, inv = np.unique(bare, return_inverse=True); p, c, t = V[u], np.clip(tint[u], 0, 255).astype(np.uint8), inv.reshape(-1, 3).astype(np.uint32)
         fill = (p, c, t) if fill is None else (np.r_[fill[0], p], np.r_[fill[1], c], np.r_[fill[2], t + len(fill[0])])
-    for more in [ground(V, nv, tint, g.typical, g.v)]:
+    walls = room.shell(*((V, nv, tint) if fill is None else (np.r_[V, fill[0]], np.r_[nv, normals(*fill[::2])], np.r_[tint, fill[1]])), views, g.typical, g.v) if closed else None
+    for more in [walls or ground(V, nv, tint, g.typical, g.v)]:
         if more: fill = more if fill is None else (np.r_[fill[0], more[0]], np.r_[fill[1], more[1]], np.r_[fill[2], more[2] + len(fill[0])])
+    if closed and fill is not None:                                # everything faces the people inside, so the room can be looked into from outside
+        p, c, t = fill; t = t.astype(np.int64); face = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); eye = np.mean([v.c for v in views], 0); away = (face * (eye - p[t].mean(1))).sum(1) < 0; t[away] = t[away][:, ::-1]; fill = (p, c, t.astype(np.uint32))
     look = None
     if fill is not None: look = yield from _paint(fill, views, V, nv, tint, lab2, g)
-    g.fill = fill and (*fill, look); yield 1.; return out, g
+    g.closed = bool(walls); g.fill = fill and (*fill, look); yield 1.; return out, g

@@ -131,6 +131,7 @@ function show() {
   $('pace').hidden = $('ring').hidden = !coach || !on || !!nap; if (!coach) return
   $('pace').querySelector('b').style.left = Math.min(98, coach.pace * 78) + '%'; $('pace').setAttribute('aria-label', 'Pace: ' + (coach.pace > 1 ? 'too fast' : coach.pace < .15 ? 'standing still' : 'good'))
   if (coach.coma) return orbit(coach.coma)
+  if (coach.room) return dome(coach.room)
   $('ring').hidden ||= !coach.ring; if (!coach.ring) return
   if (coach.map) { const m = chart = coach.map, im = new Image(); im.onload = () => { m.im = im }; im.src = 'data:image/png;base64,' + m.png }
   const c = $('ring').firstElementChild, big = $('ring').classList.contains('big'), px = Math.round(c.clientWidth * Math.min(devicePixelRatio, 3)), g = c.getContext('2d'), n = coach.ring.length, step = 2 * Math.PI / n; if (!px) return; if (c.width !== px) c.width = c.height = px
@@ -156,6 +157,14 @@ function orbit(o) {
   if (o.here != null) { g.beginPath(); g.arc(0, h * .72, h * .13, 0, 7); g.fillStyle = '#4c7bff'; g.fill(); g.lineWidth = h * .05; g.strokeStyle = '#fff'; g.stroke() } g.restore()
   const text = o.done ? 'Every side filmed' : `${o.got} of ${n} sides`; if ($('ring').lastElementChild.textContent !== text) $('ring').lastElementChild.textContent = text; $('ring').setAttribute('aria-label', `Object scan. ${text}.${o.top ? ' Filmed from above.' : ''}`)
 }
+// Sleepy: three rings, floor inside, walls, ceiling outside, turned the way the phone points
+function dome(r) {
+  $('ring').hidden = !on || !!nap; const c = $('ring').firstElementChild, px = Math.round(c.clientWidth * Math.min(devicePixelRatio, 3)), g = c.getContext('2d'), n = 12, step = 2 * Math.PI / n; if (!px) return; if (c.width !== px) c.width = c.height = px
+  const h = px / 2, a0 = -(coach.head || 0) * Math.PI / 180 - Math.PI / 2; g.clearRect(0, 0, px, px); g.save(); g.translate(h, h); g.beginPath(); g.arc(0, 0, h * .97, 0, 7); g.fillStyle = '#0f1112d9'; g.fill()
+  for (const [k, q] of [['ceiling', .84], ['walls', .59], ['floor', .34]]) for (let i = 0; i < n; i++) { const got = r[k][i] === '1'; g.beginPath(); g.arc(0, 0, h * q, a0 + i * step + .05, a0 + (i + 1) * step - .05); g.strokeStyle = got ? '#2fc272' : '#ffb02e'; g.lineWidth = h * (got ? .19 : .07); g.stroke() }
+  g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -h * .17); g.lineTo(h * .11, h * .11); g.lineTo(0, h * .05); g.lineTo(-h * .11, h * .11); g.fill(); g.restore()
+  const text = r.done ? 'Whole room filmed' : Math.round(100 * r.got / r.of) + '% of the room'; if ($('ring').lastElementChild.textContent !== text) $('ring').lastElementChild.textContent = text; $('ring').setAttribute('aria-label', `Room scan. ${text}. Rings from inside to outside: floor, walls, ceiling.`)
+}
 let chart = null, drawn = null
 $('ring').onclick = () => { $('ring').classList.toggle('big'); show() }
 // at the end: what is still open
@@ -167,7 +176,7 @@ function summary() {
   if (rows.length) u.append(Object.assign(document.createElement('li'), { textContent: 'Start again and walk past them to fill them in.' })); box.hidden = false
 }
 function tell(d, ms) {
-  state = d.state; guide = d.guide || null; coach = (tips || d.coach?.coma) && !film && !['loading', 'busy'].includes(d.state) ? d.coach || null : null; show()
+  state = d.state; guide = d.guide || null; coach = (tips || d.coach?.coma || d.coach?.room) && !film && !['loading', 'busy'].includes(d.state) ? d.coach || null : null; show()
   failed = 0; lag += (ms - lag) * .1; quality = lag > 140 ? .55 : lag > 80 ? .7 : .82
   if (guide && d.state !== 'lost') { say('on', guide.text); document.body.classList.add('guided') } else if (d.state === 'loading') say('wait', 'Connected. Your computer is getting ready'); else if (d.state === 'lost' && (!coach || coach.kind === 'lost')) { say('bad', 'Stop. Point back'); document.body.classList.add('warn') } else if (coach) {
     const loud = ['fast', 'dark'].includes(coach.kind), look = ['gap', 'side', 'down', 'blind', 'spots', 'aim', 'near', 'top'].includes(coach.kind); say(loud ? 'bad' : 'on', coach.text); document.body.classList.toggle('warn', loud); document.body.classList.toggle('gap', look)

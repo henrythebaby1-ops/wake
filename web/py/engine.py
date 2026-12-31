@@ -190,7 +190,7 @@ class Engine:
                     model_ms=round(float(np.median(self.times))) if self.times else None,
                     track_ms=round(float(np.median(self.ttimes)), 1) if self.ttimes else None,
                     fps=round(sum(now - t < 2 for t in list(self.arrive)) / 2, 1),
-                    keyframes=len(self.kfs), points=int(self.points), loops=self.loops, coma=self.coach.thing(),
+                    keyframes=len(self.kfs), points=int(self.points), loops=self.loops, coma=self.coach.thing(), room=self.coach.room(),
                     gpu_gb=round((mx.get_active_memory() + mx.get_cache_memory()) / 1e9, 2),
                     ram_gb=round(self.proc.memory_info().rss / 1e9, 2),
                     free_gb=round(psutil.virtual_memory().available / 1e9, 1))
@@ -241,7 +241,8 @@ class Engine:
             guess = None
             if fresh:
                 old, tr = tr, self._seed(ref)
-                if tr is None: self.lost += 1; self.request = True; return
+                if tr is None and not self.coach.sleepy: self.lost += 1; self.request = True; return
+                if tr is None: tr = dict(kf=ref, gray=ref.gray, px=np.zeros((0, 2), np.float32), p3=np.zeros((0, 3), np.float32), start=np.zeros((0, 2), np.float32), n0=0, T=np.eye(4)); fresh = False
                 if old is not None and self.lost == 0:   # where the camera is now, seen from the new keyframe
                     C = np.linalg.inv(old["T"]); C[:3, 3] *= scale_of(old["kf"].M)
                     G = rigid(old["kf"].M) @ C                       # world <- camera
@@ -260,8 +261,9 @@ class Engine:
                     p, st, _ = cv2.calcOpticalFlowPyrLK(gray, g.gray, p, None, **lk); live &= st.ravel() > 0; gray = g.gray
                 if live.sum() >= 12:
                     tr.update(gray=gray, px=p.reshape(-1, 2)[live], p3=tr["p3"][live], start=tr["start"][live]); guess = None
-        px = tr["px"].reshape(-1, 1, 2)
-        if guess is not None:
+        px = tr["px"].reshape(-1, 1, 2); few = len(px) < 4
+        if few: px = np.full((4, 1, 2), 9, np.float32); tr = dict(tr, px=px[:, 0], p3=np.ones((4, 3), np.float32), start=px[:, 0])          # nothing to follow: fails below
+        if guess is not None and not few:
             nxt, st, _ = cv2.calcOpticalFlowPyrLK(tr["gray"], fr.gray, px, guess.reshape(-1, 1, 2).copy(), flags=cv2.OPTFLOW_USE_INITIAL_FLOW, **lk)
         else:
             nxt, st, _ = cv2.calcOpticalFlowPyrLK(tr["gray"], fr.gray, px, None, **lk)
@@ -285,13 +287,22 @@ class Engine:
         with self.lock:
             if self.ref is not ref: return          # a new keyframe arrived meanwhile: the next frame re-seeds
             if not good:
-                self.lost += 1; self.request = True
-                if self.lost > 4: self.state = "lost"
-                return
+                self.lost += 1; T = self._swing(ref, fr.meta) if self.coach.sleepy else None
+                if T is None:
+                    self.request = True
+                    if self.lost > 4: self.state = "lost"
+                    return
+                # a blank wall or ceiling has nothing to follow, but the motion sensors still know the way it turned
+                self.request = angle(T[:3, :3]) > max(9., self.apart); self.state = "tracking"; fr.T, fr.ref, fr.n, fr.left, fr.turn = T, ref, 0, 1., angle(T[:3, :3])
+                self.P = rigid(ref.M @ np.linalg.inv(T)); blind = True
+            else: blind = False
+        if blind: self.emit("pose", dict(m=self.P, f=float(f), w=W, h=H, t=fr.meta.get("t"))); return
+        with self.lock:
+            if self.ref is not ref: return
             self.track, self.lost, self.state = tr, 0, "tracking"
             disp = np.median(np.linalg.norm(tr["px"] - tr["start"], axis=1)); left = len(tr["px"]) / max(tr["n0"], 1)
             gone = np.linalg.norm(np.linalg.inv(tr["T"])[:3, 3]) / max(float(np.median(tr["p3"][:, 2])), 1e-6)
-            self.request = bool(angle(tr["T"][:3, :3]) > self.apart or gone > self.apart / 55 or len(tr["px"]) < 32) if self.apart else bool(disp > .055 * LONG or left < .6)
+            self.request = bool(angle(tr["T"][:3, :3]) > self.apart or gone > self.apart / 55 or (len(tr["px"]) < 32 and not self.coach.sleepy)) if self.apart else bool(disp > .055 * LONG or left < .6)
             fr.T, fr.ref, fr.n, fr.left, fr.turn = tr["T"], ref, len(tr["px"]), left, angle(tr["T"][:3, :3])
             P = self.P = rigid(ref.M @ np.linalg.inv(tr["T"]))
         self.emit("pose", dict(m=P, f=float(f), w=W, h=H, t=fr.meta.get("t")))
@@ -434,7 +445,7 @@ class Engine:
             i = i.ravel(); inl = len(i) / len(sel)
             rv, t = cv2.solvePnPRefineLM(p3[i], px[i], K, None, rv, t)
             T = np.eye(4); T[:3, :3] = cv2.Rodrigues(rv)[0]; T[:3, 3] = t.ravel()
-        z = apply(T, pn)[..., 2]
+        z = apply(T, pn)[..., 2]; raw = s
         # settle the depth scale on surface both views share
         p = apply(T, ref[::3, ::3][kf.ok_at(m.w, m.h)[::3, ::3]]); p = p[p[:, 2] > 1e-2]
         x = np.floor((p[:, 0] / p[:, 2] * f / W + .5) * m.w); y = np.floor((p[:, 1] / p[:, 2] * f / H + .5) * m.h)
@@ -443,13 +454,31 @@ class Engine:
         if len(p) > 100:
             q = p[:, 2] / np.maximum(z[y, x], 1e-3); g = np.median(q); agree = float(np.mean(abs(q / g - 1) < .12))
             if .7 < g < 1.4:
-                z = z * g; q = q / g; i = abs(q - 1) < .15
+                z = z * g; raw *= g; q = q / g; i = abs(q - 1) < .15
                 # bend the new depth smoothly onto the surface that is already there, so walls do not double
                 num, den = np.zeros((m.h, m.w), np.float32), np.zeros((m.h, m.w), np.float32)
                 np.add.at(num, (y[i], x[i]), q[i] - 1); np.add.at(den, (y[i], x[i]), 1.)
                 blur = lambda a: cv2.GaussianBlur(a, (0, 0), m.w / 22)
                 z = z * (1 + blur(num) / (blur(den) + .02))
-        return dict(T=T, pts=(r * z[..., None]).astype(np.float32), conf=cn, inliers=inl, fit=fit, agree=agree, cmed=float(np.median(cn)))
+        return dict(T=T, pts=(r * z[..., None]).astype(np.float32), conf=cn, inliers=inl, fit=fit, agree=agree, cmed=float(np.median(cn)), size=float(raw))
+
+    ARM = .4                                                    # metres from the person to the phone
+
+    def _swing(self, ref, meta):
+        """Sleepy: someone turns on the spot. The motion sensors know the turn, and the phone swings around the person: (camera now, seen from ref)."""
+        try: S = quat(ref.q).T @ quat(meta.get("q"))
+        except (TypeError, ValueError): return None
+        R = rigid(ref.M)[:3, :3]; flat = lambda v: np.array([v[0], 0, v[2]]) / max(np.hypot(v[0], v[2]), .3); a, b = flat(R[:, 2]), flat((R @ S)[:, 2])
+        T = np.eye(4); T[:3, :3] = S; T[:3, 3] = R.T @ (b - a) * self.ARM / scale_of(ref.M); return np.linalg.inv(T)
+
+    def _room_pair(self, ref, feat, f, fr):
+        """Place a view while the phone only turns. Matching pictures says little about distance then, so the size stays near what the network measures on its own."""
+        T = self._swing(ref, fr.meta)
+        if T is None or angle(T[:3, :3]) > 40: return None
+        res = self._pair(ref, feat, f, T)
+        if not res or res["cmed"] < CONF.get(self.model.key, 1.6) * .4: return None
+        base = float(np.median([getattr(k, "size", 1.) for k in self.kfs])); got = res["size"]; want = base * float(np.clip(got / base, .5, 2.)) ** .3
+        res["pts"] = res["pts"] * np.float32(want / got); res["size"] = want; return res
 
     def _fits(self, res, inliers=.5, fit=.45, conf=.8):
         return bool(res) and res["inliers"] > inliers and res["fit"] > fit and res["cmed"] > CONF.get(self.model.key, 1.6) * conf
@@ -490,6 +519,17 @@ class Engine:
             return
         f = self.phi * fr.unit
         ref = self.ref; track = fr.T if fr.ref is ref and fr.n >= 35 else None
+        if self.coach.sleepy and fr.meta.get("q") is not None:
+            near = [ref] if self._swing(ref, fr.meta) is not None and angle(self._swing(ref, fr.meta)[:3, :3]) <= 40 else sorted([k for k in self.kfs if k.q is not None], key=lambda k: angle(quat(k.q).T @ quat(fr.meta["q"])))[:1]
+            for kf in near:
+                res = self._room_pair(kf, feat, f, fr)
+                if res is None: break
+                if angle(res["T"][:3, :3]) < 5: self.request = False; return            # already have this view
+                with self.lock:
+                    if epoch != self.epoch: return
+                    k = self._add(fr, kf.M @ np.linalg.inv(res["T"]), res["pts"], res["conf"], feat); k.size = res["size"]; self.lost, self.state = 0, "tracking"
+                return
+            self.misses += 1; self.refused = self.ref; return
         res = self._pair(ref, feat, f, track)
         if track is not None and res and res["agree"] < .5: track = None; res = self._pair(ref, feat, f)
         if not self._fits(res) and not self._next_to(res, ref, fr):
@@ -734,7 +774,7 @@ class Engine:
                 if m.sum() < 50: continue
                 z = z * np.median(k.pts[..., 2][m] / z[m]); x, y = np.meshgrid((np.arange(w) + .5) * k.wh[0] / w - k.wh[0] / 2, (np.arange(h) + .5) * k.wh[1] / h - k.wh[1] / 2); k.pts = np.stack([x / k.f * z, y / k.f * z, z], -1).astype(np.float32)
         if want: yield from self._object(kfs, epoch); return
-        steps = fuse.align(kfs); M = None
+        closed = self.coach.sleepy; steps = fuse.room.snug(kfs, fuse.View) if closed and sum(k.q is not None for k in kfs) > .8 * len(kfs) else fuse.align(kfs); M = None
         try:
             while True: yield .3 * next(steps)
         except StopIteration as e: M = e.value
@@ -746,14 +786,14 @@ class Engine:
                 for i, k in enumerate(kfs): k.M, k._w = M[i], None
                 self.path = [k.M[:3, 3].tolist() for k in self.kfs]; poses = [(k.id, k.M.copy()) for k in self.kfs]
             self.emit("poses", dict(poses=poses, path=list(self.path), loop=None))
-        steps = fuse.finish(kfs, detail=detail, most=most)
+        steps = fuse.finish(kfs, detail=detail, most=most, closed=closed)
         try:
             while True: yield .3 + .7 * next(steps)
         except StopIteration as e: skin, grid = e.value
         with self.lock:
             if epoch != self.epoch: return
             veil = [(k.id, np.packbits(grid.knows(k.world()), bitorder="little")) for k in kfs if len(k.shown)] if skin else []
-            self.finished = dict(skin=skin, veil=veil, best=best, fill=grid.fill if skin else None)
+            self.finished = dict(skin=skin, veil=veil, best=best, fill=grid.fill if skin else None, closed=skin and grid.closed)
         self.emit("finished", self.finished)
 
     def _close_loop(self, kf, fr, feat, f, epoch):

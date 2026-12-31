@@ -85,12 +85,14 @@
   <div><button id="behind" aria-pressed="false">Look behind</button><small>See what the phone has already passed.</small></div>
   <div><button id="mapButton">Map</button><small>A floor plan. Name places and get arrows to them.</small></div>
   <div><button id="comaButton" aria-pressed="false">Coma</button><small>Walk around one object with your phone, then download it as a 3D file.</small></div>
+  <div><button id="sleepyButton" aria-pressed="false">Sleepy</button><small>Turn around once in a room. Wake puts floor, walls and ceiling together.</small></div>
   <div><button id="scan" aria-pressed="false">Scan an object</button><small>Click something to turn it into a model you can change.</small></div>
   <div><button id="guess" aria-pressed="false" hidden>Guess missing</button><small>AI paints in what the camera never saw.</small></div>
   <div><button id="polish" aria-pressed="false" hidden>Polish</button><small>Sharpens the view while you hold it still. Difix by NVIDIA, for research and evaluation only.</small></div>
   <div><button id="install" hidden>Install Wake</button><small>Opens in its own window, like an app.</small></div>
 </section>
 <section id="coma" aria-label="Coma" hidden><svg id="comaRing" viewBox="-50 -50 100 100" aria-hidden="true"></svg><div><b>Coma</b><p id="comaSay" role="status"></p><div><button class="main" id="comaMake" disabled>Make the model</button><button id="comaEnd">Stop</button></div></div></section>
+<section id="sleepy" aria-label="Sleepy" hidden><svg id="sleepyRing" viewBox="-50 -50 100 100" aria-hidden="true"></svg><div><b>Sleepy</b><p id="sleepySay" role="status"></p><div><button class="main" id="sleepyNow" disabled>Put it together now</button><button id="sleepyEnd">Stop</button></div></div></section>
 <section id="empty" hidden><h2>Your world will appear here</h2><p>Connect your phone, then walk around with it.</p><div><button class="main" id="emptyConnect">Connect phone</button><button id="emptyFilm">Use a video</button></div></section>
 
 <dialog id="pair" aria-labelledby="pairTitle">

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Wake</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" media="(prefers-color-scheme:light)" content="#e6e8e9">
+<meta name="theme-color" media="(prefers-color-scheme:dark)" content="#17191b">
+<link rel="icon" href="web/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="web/icons/apple.png">
+<link rel="manifest" href="web/app.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="web/viewer.css">
+<canvas id="view" tabindex="0" role="application" aria-label="3D world" aria-describedby="keys"></canvas>
+
+<header>
+  <h1><img src="web/logo.svg" alt="" width="30" height="30">Wake</h1>
+  <p id="status" role="status"><i></i><span>Starting up</span></p>
+</header>
+
+<nav class="top" aria-label="App">
+  <button id="home" hidden>Home</button>
+  <button id="connect" class="main">Connect phone</button>
+  <button id="fullscreen" aria-label="Full screen" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+  <button id="more" aria-expanded="false" aria-controls="panel">Settings</button>
+</nav>
+
+<aside id="panel" aria-label="Settings" hidden>
+  <section>
+    <h2>Model</h2>
+    <div id="models" role="radiogroup" aria-label="Model"></div>
+  </section>
+  <section>
+    <h2>World</h2>
+    <label class="row"><span>Remove things that moved away</span><input type="checkbox" id="carve" checked></label>
+    <label class="row"><span>See in from outside</span><input type="checkbox" id="cutaway" checked></label>
+    <label class="row" id="bestrow" hidden><span>Best quality<small id="bestnote">VGGT measures everything again when you stop. Takes minutes.</small></span><input type="checkbox" id="best"></label>
+    <label class="row"><span>Point size</span><input type="range" id="size" min="0.6" max="2.2" step="0.05" value="1.1"></label>
+    <div class="pair"><button id="keep">Save world</button><button id="unpack">Open world</button><button id="save">Export PLY</button><button id="reset">Start over</button></div>
+    <input type="file" id="pack" accept=".wake" hidden>
+  </section>
+  <section id="more-programs" hidden>
+    <h2>Half Awake</h2>
+    <p class="keys">Look around real streets, or turn with your phone to make a view. <a href="half">Open Half Awake</a></p>
+  </section>
+  <section>
+    <h2>Performance</h2>
+    <dl id="stats"></dl>
+  </section>
+  <section>
+    <h2>Controls</h2>
+    <p class="keys" id="keys">Drag or use the arrow keys to look around. Scroll or press <kbd>+</kbd><kbd>-</kbd> to zoom, right-drag to slide. <kbd>1</kbd> to <kbd>5</kbd> pick a viewpoint. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd><kbd>E</kbd> go down and up. In <b>Walk</b> the arrow keys move too, the mouse looks, <kbd>Shift</kbd> runs and <kbd>Space</kbd> jumps. <kbd>G</kbd> shows the scan grid, <kbd>B</kbd> looks behind, <kbd>F</kbd> fills the screen, <kbd>M</kbd> turns sound on or off, <kbd>Space</kbd> pauses a replay. Double-click a surface to orbit it.</p>
+  </section>
+</aside>
+
+<img id="polished" alt="" aria-hidden="true">
+<figure id="live" hidden><canvas id="video" width="480" height="360" aria-label="Live camera picture"></canvas></figure>
+
+<p id="way" role="status" hidden></p>
+
+<section id="transport" aria-label="Replay" hidden>
+  <button id="playpause" aria-label="Pause" class="going"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path class="p" d="M7 4.5v15l12.5-7.5z"/><path class="q" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button>
+  <div class="track"><canvas id="wave" aria-hidden="true"></canvas><input type="range" id="seek" min="0" max="1000" step="1" value="0" aria-label="Position in the walk"></div>
+  <span id="time">0:00 / 0:00</span>
+  <button id="speed" aria-label="Speed 1 times">1×</button>
+  <button id="leave">Done</button>
+</section>
+<div class="dock">
+  <div id="modes" role="radiogroup" aria-label="Viewpoint">
+    <button role="radio" data-mode="chase" title="Stay behind the phone as it moves" aria-checked="true">Follow</button>
+    <button role="radio" data-mode="eyes" title="See what the phone sees" aria-checked="false">Phone view</button>
+    <button role="radio" data-mode="top" title="Look down from above" aria-checked="false">Above</button>
+    <button role="radio" data-mode="free" title="Move the view yourself" aria-checked="false">Free</button>
+    <button role="radio" data-mode="walk" title="Walk through it like a game, with W A S D" aria-checked="false">Walk</button>
+  </div>
+  <button id="finish" aria-pressed="false" hidden>Realistic</button>
+  <button id="gps" aria-pressed="false">GPS</button>
+  <button id="sound" aria-pressed="false">Sound</button>
+  <button id="replay" aria-pressed="false">Replay</button>
+  <button id="toolsButton" aria-expanded="false" aria-controls="tools">Tools</button>
+</div>
+<section id="tools" aria-label="Tools" hidden>
+  <div><button id="behind" aria-pressed="false">Look behind</button><small>See what the phone has already passed.</small></div>
+  <div><button id="mapButton">Map</button><small>A floor plan. Name places and get arrows to them.</small></div>
+  <div><button id="comaButton" aria-pressed="false">Coma</button><small>Walk around one object with your phone, then download it as a 3D file.</small></div>
+  <div><button id="sleepyButton" aria-pressed="false">Sleepy</button><small>Turn around once in a room. Wake puts floor, walls and ceiling together.</small></div>
+  <div><button id="scan" aria-pressed="false">Scan an object</button><small>Click something to turn it into a model you can change.</small></div>
+  <div><button id="guess" aria-pressed="false" hidden>Guess missing</button><small>AI paints in what the camera never saw.</small></div>
+  <div><button id="polish" aria-pressed="false" hidden>Polish</button><small>Sharpens the view while you hold it still. Difix by NVIDIA, for research and evaluation only.</small></div>
+  <div><button id="make" onclick="location.href='insomnia'">Make a model</button><small>From words, a picture or a CAD file.</small></div>
+  <div><button id="install" hidden>Install Wake</button><small>Opens in its own window, like an app.</small></div>
+</section>
+<section id="coma" aria-label="Coma" hidden><svg id="comaRing" viewBox="-50 -50 100 100" aria-hidden="true"></svg><div><b>Coma</b><p id="comaSay" role="status"></p><div><button class="main" id="comaMake" disabled>Make the model</button><button id="comaEnd">Stop</button></div></div></section>
+<section id="sleepy" aria-label="Sleepy" hidden><svg id="sleepyRing" viewBox="-50 -50 100 100" aria-hidden="true"></svg><div><b>Sleepy</b><p id="sleepySay" role="status"></p><div><button class="main" id="sleepyNow" disabled>Put it together now</button><button id="sleepyEnd">Stop</button></div></div></section>
+<section id="empty" hidden><h2>Your world will appear here</h2><p>Connect your phone, then walk around with it.</p><div><button class="main" id="emptyConnect">Connect phone</button><button id="emptyFilm">Use a video</button></div></section>
+
+<dialog id="pair" aria-labelledby="pairTitle">
+  <div class="qr"><img id="qr" alt="QR code that opens the camera page on your phone" width="220" height="220"></div>
+  <div>
+    <h2 id="pairTitle">Point your phone’s camera here</h2>
+    <ol>
+      <li>Phone and Mac on the same Wi‑Fi.</li>
+      <li>Scan the code and open the link.</li>
+      <li>The phone will warn that the connection isn’t private, because your Mac signs it itself. Choose <b>Show Details</b>, then <b>visit this website</b>. On Android it’s <b>Advanced</b>, then <b>Proceed</b>.</li>
+      <li>Tap <b>Start</b> and walk.</li>
+    </ol>
+    <div class="pair"><button id="film">Use a video instead</button><button id="later">Not now</button></div>
+    <input type="file" id="file" accept="video/*" hidden>
+  </div>
+</dialog>
+<dialog id="start" aria-labelledby="startTitle">
+  <img src="web/logo.svg" alt="" width="56" height="56">
+  <h2 id="startTitle">Walk around. Your world appears in 3D.</h2>
+  <p>Your phone films, your computer builds. Free, with nothing to install.</p>
+  <div class="ways">
+    <button data-as="computer"><b>I’m on a computer</b><span>Build the 3D world here, live. The first time downloads about 250 MB.</span></button>
+    <button data-as="phone"><b>I’m on a phone</b><span>Use this phone as the camera for your computer.</span></button>
+    <button data-as="test"><b>Test mode</b><span>Watch a recorded walk get built. No phone needed.</span></button>
+  </div>
+  <p id="sorry" role="alert" hidden></p>
+  <p class="fine">Pictures and sound go from your phone to your computer and are never uploaded to a server. PeerJS’s free service only introduces the two devices. 3D model: DuneMASt3R by Naver, <a href="model/NOTICE.txt">non-commercial use only</a>.</p>
+</dialog>
+<dialog id="map" aria-labelledby="mapTitle">
+  <div class="sheet"><canvas id="plan" role="img" aria-label="Floor plan of the mapped place"></canvas></div>
+  <div class="side">
+    <h2 id="mapTitle">Where to?</h2>
+    <p id="tapHint">Pick a place, or tap anywhere on the map.</p>
+    <form id="spot" hidden>
+      <label for="placeName">Name this spot</label>
+      <input id="placeName" type="text" maxlength="24" autocomplete="off" placeholder="Kitchen">
+      <div class="pair"><button type="submit">Save place</button><button type="button" id="goPin" class="main">Go here</button></div>
+    </form>
+    <ul id="places"></ul>
+    <div class="pair last"><button id="savePlan">Save map</button><button id="closeMap">Close</button></div>
+  </div>
+</dialog>
+<dialog id="modeler" aria-labelledby="modelTitle">
+  <canvas id="modelView" tabindex="0" role="application" aria-label="Model. Drag to turn it. With Edit points on, drag a point to move it, or pick one with comma and full stop and move it with the arrow keys."></canvas>
+  <div class="side">
+    <h2 id="modelTitle">Your model</h2>
+    <p id="modelSize" role="status"></p>
+    <p id="modelGuess"></p>
+    <label class="row"><span>Edit points</span><input type="checkbox" id="modelEdit"></label>
+    <label hidden>Neighbours that follow a point<input type="range" id="modelSpread" min="0" max="6" step="1" value="2"></label>
+    <label>Size of the squares<select id="modelGrid"><option value="6">Large</option><option value="12" selected>Medium</option><option value="22">Small</option><option value="34">Very small</option></select></label>
+    <label>How far around to look<input type="range" id="modelReach" min="0.1" max="2.5" step="0.1" value="0.9"></label>
+    <label class="row"><span>Straight box</span><input type="checkbox" id="modelBox"></label>
+    <label class="row"><span>Scanned colours</span><input type="checkbox" id="modelColour" checked></label>
+    <label>Real height in cm<input type="number" id="modelHeight" min="0.1" step="any" inputmode="decimal"></label>
+    <label>File type<select id="modelType"></select></label>
+    <button id="modelSave" class="main">Download</button>
+    <div class="pair last"><button id="modelUndo" disabled>Undo</button><button id="modelDone">Close</button></div>
+  </div>
+</dialog>
+<i id="cross" aria-hidden="true" hidden></i>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="web/full.js"></script>
+<script type="importmap">{"imports":{"three":"./web/vendor/three.module.min.js"}}</script>
+<script type="module" src="web/viewer.js"></script>
+</html>

@@ -209,7 +209,7 @@ function addFill(h, buf, at) {
   const g = new T.BufferGeometry(); let k = at; g.setAttribute('position', new T.BufferAttribute(new Uint16Array(buf.slice(k, k += h.nv * 8)), 4, true)); g.setAttribute('color', new T.BufferAttribute(new Uint8Array(buf.slice(k, k += h.nv * 4)), 4, true)); g.setIndex(new T.BufferAttribute(new Uint32Array(buf.slice(k, k += h.nt * 12)), 1)); const U2 = { shot: { value: blank }, photo: { value: 0 } }
   g.setAttribute('uv', h.jpg ? new T.BufferAttribute(new Uint16Array(buf.slice(k, k += h.nv * 4)), 2, true) : new T.BufferAttribute(new Uint8Array(h.nv * 2), 2, true))
   if (h.jpg) createImageBitmap(new Blob([new Uint8Array(buf, k, h.jpg)], { type: 'image/jpeg' })).then(b => { const x = new T.Texture(b); x.flipY = false; x.minFilter = T.LinearFilter; x.generateMipmaps = false; x.needsUpdate = true; U2.shot.value = x; U2.photo.value = 1; g.addEventListener('dispose', () => x.dispose()) }).catch(() => {})
-  filling = new T.Mesh(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, side: T.DoubleSide, vertexShader: fillVS, fragmentShader: fillFS, uniforms: { ...U, ...U2, lo: { value: V(...h.lo) }, ext: { value: V(...h.size) } } })); filling.frustumCulled = false; filling.visible = false; filling.userData.raw = packed(h, buf.slice(at))
+  filling = new T.Mesh(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, side: h.closed ? T.FrontSide : T.DoubleSide, vertexShader: fillVS, fragmentShader: fillFS, uniforms: { ...U, ...U2, lo: { value: V(...h.lo) }, ext: { value: V(...h.size) } } })); filling.frustumCulled = false; filling.visible = false; filling.userData.raw = packed(h, buf.slice(at))
 }
 function finishEnd(d) {        // everything is here: swap in one go
   const fresh = parts || []; strip(); for (const m of fresh) { skins.set(m.userData.id, m); m.visible = false; world.add(m) } fill = filling; filling = null; if (fill) world.add(fill); dress(); $('finish').hidden = !skins.size; shine.show(skins.size > 0)
@@ -360,7 +360,7 @@ const maker = modeler({ chunks, get unit() { return metre() }, toast: m => toast
 // Coma: the phone is walked around one object, then that object becomes a model
 let coma = false, orb = null
 function sleepOn(on) {
-  coma = on; orb = null; send({ do: 'coma', on }); $('coma').hidden = !on; $('comaButton').setAttribute('aria-pressed', on); document.body.classList.toggle('coma', on)
+  if (on && sleepy) sleepyOn(false); coma = on; orb = null; send({ do: 'coma', on }); $('coma').hidden = !on; $('comaButton').setAttribute('aria-pressed', on); document.body.classList.toggle('coma', on)
   if (on) { rounds(null); if (!S.phone && !chunks.size) $('emptyConnect').click() }
 }
 function rounds(o, behind = 0) {
@@ -370,6 +370,20 @@ function rounds(o, behind = 0) {
   if (o?.p && behind > 2) text += ` Still working through the last ${Math.round(behind)} seconds of video.`
   if ($('comaSay').textContent !== text) $('comaSay').textContent = text; $('comaMake').disabled = !orb || o.got < 3
 }
+// Sleepy: turn around once in the middle of a room, and floor, walls and ceiling become one closed place by themselves
+let sleepy = false, whole = false
+function sleepyOn(on) {
+  if (on && coma) sleepOn(false); sleepy = on; whole = false; send({ do: 'sleepy', on }); $('sleepy').hidden = !on; $('sleepyButton').setAttribute('aria-pressed', on); document.body.classList.toggle('coma', on || coma)
+  if (on) { corners(null); if (!S.phone && !chunks.size) $('emptyConnect').click() }
+}
+function corners(r) {
+  const n = 12, at = (a, q) => `${(Math.cos(a) * q).toFixed(1)} ${(Math.sin(a) * q).toFixed(1)}`
+  $('sleepyRing').innerHTML = [['ceiling', 43], ['walls', 30], ['floor', 17]].map(([k, q]) => Array.from({ length: n }, (_, i) => { const a = (i + .06) * 2 * Math.PI / n - Math.PI / 2, b = (i + .94) * 2 * Math.PI / n - Math.PI / 2; return `<path d="M${at(a, q)}A${q} ${q} 0 0 1 ${at(b, q)}" class="${r?.[k][i] === '1' ? 'got' : ''}"/>` }).join('')).join('')
+  const left = r && [['walls', 'walls'], ['floor', 'floor'], ['ceiling', 'ceiling']].filter(([k]) => r[k].split('0').length > (k === 'walls' ? 2 : 3)).map(x => x[1]), text = S.finishing != null ? 'Putting the room together.' : whole ? 'Your room is ready. Look around.' : !r?.got ? 'Stand in the middle of the room and turn slowly.' : r.done ? 'Everything is filmed. Putting it together.' : `${Math.round(100 * r.got / r.of)}% filmed. Still to do: ${left.join(', ').replace(/, ([^,]*)$/, ' and $1')}.`
+  if ($('sleepySay').textContent !== text) $('sleepySay').textContent = text; $('sleepyNow').disabled = !r || r.got < 8 || S.finishing != null
+}
+$('sleepyButton').onclick = () => { $('tools').hidden = true; if (mode === 'test') return toast('Sleepy needs your phone. Go back to the start and choose computer.'); sleepyOn(!sleepy) }; $('sleepyEnd').onclick = () => sleepyOn(false)
+$('sleepyNow').onclick = () => { send({ do: 'finish' }); $('sleepyNow').disabled = true }
 $('comaButton').onclick = () => { $('tools').hidden = true; if (mode === 'test') return toast('Coma needs your phone. Go back to the start and choose computer.'); sleepOn(!coma) }; $('comaEnd').onclick = () => sleepOn(false)
 $('comaMake').onclick = () => { if (!orb || S.finishing) return; S.finishing = .01; S.what = 'object'; status(); send({ do: 'object' }); toast(S.behind > 2 ? 'Finishing the last pictures, then making the model.' : 'Making the model. This takes a few seconds.') }
 function carved(d, buf, at) { if (!d.n) return toast('There isn’t enough of it in the scan yet. Film more sides, then try again.'); if (maker.open(V(...d.p), clamp(d.r * 1.9 / (d.metre || metre()), .1, 1.5), new Float32Array(buf.slice(at, at + d.n * 36)), d.metre, new Float32Array(buf.slice(at + d.n * 36, at + d.n * 36 + d.air * 12)))) toast('') }
@@ -435,7 +449,7 @@ const hunch = guesser({ gl, world, U, chunks, skins, cam, replay, blank: () => 0
 const shine = polisher({ gl, cam, replay, get unit() { return unit }, playing: () => deck.re.on, toast: m => toast(m) })
 let last = performance.now()
 function frame(now) {
-  requestAnimationFrame(frame); const catching = coma && S.behind > 2; if (catching && now - last < 95) return             // Coma is behind: leave the graphics chip to it
+  requestAnimationFrame(frame); const catching = (coma || sleepy) && S.behind > 2; if (catching && now - last < 95) return             // Coma is behind: leave the graphics chip to it
   const ms = now - last, dt = Math.min(ms / 1000, .1); last = now; U.now.value = now / 1000; if (!catching) govern(ms); fit()
   for (let i = moving.length; i--;) { const m = moving[i], k = clamp((U.now.value - m.t) / .8, 0, 1), e = k * k * (3 - 2 * k); for (let j = 0; j < 16; j++) m.c.mesh.matrix.elements[j] = m.a.elements[j] + (m.b.elements[j] - m.a.elements[j]) * e; place(m.c); if (k === 1) moving.splice(i, 1) }
   U.done.value = calm ? +finished : clamp(U.done.value + (finished ? dt : -dt) * 1.6, 0, 1); deck.frame(); reveal(); glide(now, dt); drive(dt); rp.copy(egoP).sub(cam.position); { const far = rp.length() / unit; deck.aim(far < .3 ? 0 : clamp(rp.normalize().dot(fwd.set(1, 0, 0).applyQuaternion(cam.quaternion)) * .8, -.8, .8), far) } way.frame(now, dt, calm)
@@ -568,18 +582,18 @@ function handle(d, buf, at) {
     case 'veil': veil(d.id, new Uint8Array(buf.slice(at, at + d.n))); break
     case 'object': carved(d, buf, at); break
     case 'fill': addFill(d, buf, at); break
-    case 'finished': finishEnd(d); drape(); S.finishing = null; status(); break
+    case 'finished': finishEnd(d); drape(); S.finishing = null; status(); if (sleepy) { whole = true; if (S.room) corners(S.room); toast('Your room is ready. Look around, or press Walk to stand in it.') } break
     case 'sound': deck.sound(new Uint8Array(buf, at)); break
     case 'tape': deck.load(d, buf, at); for (const [id, t] of d.at) { const c = chunks.get(id); if (c) c.at = t } break
     case 'pose': onPose(d); break
     case 'path': if (d.all) { path = d.all.map(p => V(...p)); floors = d.floors || []; if (d.floors?.length) floor = d.floors.at(-1); while (deck.tape.path.length < path.length) deck.step() } else { path.push(V(...d.add)); floors.push(floor); deck.step() } drawTrail(); break
     case 'poses': correct(d); break
-    case 'reset': clear(); S.finishing = null; status(); break
+    case 'reset': if (opened) break; clear(); whole = false; S.finishing = null; status(); break
     case 'loading': S.loading = true; status(); break
     case 'loaded': S.loading = false; S.get = null; got = false; mark(d.model); status(); break
     case 'error': S.loading = false; S.get = null; got = false; toast(d.message); break
-    case 'hello': models(d.models, d.want); $('carve').checked = d.carve; $('qr').src = 'qr.svg'; clear(); S = {}; break
-    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, finishing: S.finishing, what: S.what, ...d }; status(); if (coma) { if (d.coma) rounds(d.coma, d.behind); else send({ do: 'coma', on: true }) } if (d.best) { $('bestrow').hidden = false; $('best').checked = d.best.on; if (!d.best.ready) $('bestnote').textContent = 'VGGT measures everything again when you stop. Takes minutes. First use downloads 3.8 GB.' } if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
+    case 'hello': models(d.models, d.want); $('carve').checked = d.carve; $('qr').src = 'qr.svg'; if (!opened) clear(); S = {}; break
+    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, finishing: S.finishing, what: S.what, ...d }; status(); if (coma) { if (d.coma) rounds(d.coma, d.behind); else send({ do: 'coma', on: true }) } if (sleepy) { if (d.room) corners(d.room); else send({ do: 'sleepy', on: true }) } if (d.best) { $('bestrow').hidden = false; $('best').checked = d.best.on; if (!d.best.ready) $('bestnote').textContent = 'VGGT measures everything again when you stop. Takes minutes. First use downloads 3.8 GB.' } if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
   }
 }
 let ws, engine; const send = d => engine ? engine.send(d) : ws?.readyState === 1 && ws.send(JSON.stringify(d))
@@ -649,13 +663,15 @@ async function choose(as) {
   $('start').close()
 }
 if (new URLSearchParams(location.search).has('coma')) { coma = true; $('coma').hidden = false; rounds(null); $('comaButton').setAttribute('aria-pressed', true) }
+if (new URLSearchParams(location.search).has('sleepy')) { sleepy = true; $('sleepy').hidden = false; corners(null); $('sleepyButton').setAttribute('aria-pressed', true); document.body.classList.add('coma') }
 if (!replay) { $('more-programs').hidden = false; dial() }
 else {
   const as = new URLSearchParams(location.search).get('as')
   if (/Android|iPhone|iPad|Mobi/.test(navigator.userAgent)) $('start').querySelector('.ways').prepend($('start').querySelector('[data-as=phone]'))
   $('status').parentElement.hidden = false; $('status').lastElementChild.textContent = 'Ready'; $('status').className = ''
   $('start').addEventListener('cancel', e => e.preventDefault())
-  $('start').onclick = e => { const b = e.target.closest('[data-as]'); if (b) choose(b.dataset.as) }
+  let chosen = false; const choose1 = async a => { if (chosen) return; chosen = true; await choose(a); if (!$('sorry').hidden) chosen = false }                       // one engine is enough
+  $('start').onclick = e => { const b = e.target.closest('[data-as]'); if (b) choose1(b.dataset.as) }
   $('home').onclick = () => location.href = './'
-  if (['computer', 'phone', 'test'].includes(as)) choose(as); else { $('start').showModal(); $('start').querySelector('[data-as]').focus({ focusVisible: false }) }
+  if (['computer', 'phone', 'test'].includes(as)) choose1(as); else { $('start').showModal(); $('start').querySelector('[data-as]').focus({ focusVisible: false }) }
 }
