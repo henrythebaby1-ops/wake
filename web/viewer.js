@@ -35,8 +35,8 @@ void main(){
   float t=clamp((now-born)*4.-length(p)/reach*.8,0.,1.);t=1.-(1.-t)*(1.-t);     // new surface sweeps outwards
   float s=t*mix(1.,smoothstep(-.03,.07,face),open);
   // and nothing above the phone, or between it and the viewer, is in the way
-  vec3 g=(modelMatrix*vec4(p,1.)).xyz,l=ego-eye;float k=dot(g-eye,l)/dot(l,l);s*=1.-smoothstep(cut,cut+soft,g.y);
-  if(tube>0.&&k<.9)s*=smoothstep(tube*.5,tube,length(g-eye-l*clamp(k,0.,1.))/(.4+.6*max(k,0.)));
+  vec3 g=(modelMatrix*vec4(p,1.)).xyz,l=ego-eye;float k=dot(g-eye,l)/dot(l,l);s*=1.-step(cut+soft*.5,g.y);
+  if(tube>0.&&k<.9)s*=step(tube*.75,length(g-eye-l*clamp(k,0.,1.))/(.4+.6*max(k,0.)));      // cut clean, never faded into dots
   r=v.xy/v.z;
   gl_PointSize=min(max(2.*position.w*rad*ms*size*grow*s*px/-v.z*sqrt(1.+dot(r,r)),1.3),px*.12);
   if(position.w==0.||done*normal.w>.004||s<.04||v.z>-.02)gl_Position=vec4(2.,2.,2.,1.);
@@ -53,16 +53,25 @@ void main(){
 const cloudFS = `precision highp float;flat in vec3 wg,wa,wb,wn;flat in float wp;${GRID}uniform sampler2D shot;uniform vec3 gain;in vec3 c;in vec3 f;in vec2 r;in vec2 uv0;in vec4 du;in float mixed;in float lod;out vec4 o;void main(){vec2 q=(gl_PointCoord*2.-1.)*sqrt(1.+dot(r,r));q.y=-q.y;float d=-dot(f.xy,q)/f.z;vec2 k=uv0+du.xy*q.x+du.zw*q.y;vec3 G=wg+wa*q.x+wb*q.y;q+=r*d;if(dot(q,q)+d*d>1.)discard;
   o=vec4(mixed>0.?mix(c,textureLod(shot,clamp(k,.002,.998),lod-.35).rgb*gain,mixed):c,1.);if(net>0.)o.rgb=grid(o.rgb,G,wn,wp);}`
 
+// Neighbouring points of one photo joined into real surface; the discs above are only left along its rim
+const joinVS = `precision highp float;in vec4 position,color,normal;uniform mat4 modelViewMatrix,projectionMatrix,modelMatrix;uniform vec3 lo,ext;uniform float done,now,born,reach;out vec3 p;out vec3 g;out vec3 c;out float live,t;
+void main(){p=lo+position.xyz*ext;c=color.rgb;live=position.w==0.||done*normal.w>.004?0.:1.;t=clamp((now-born)*4.-length(p)/reach*.8,0.,1.);t=1.-(1.-t)*(1.-t);g=(modelMatrix*vec4(p,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`
+const joinFS = `precision highp float;${GRID}uniform float px;uniform sampler2D shot;uniform vec3 gain,eye,ego;uniform vec2 lens;uniform float cut,soft,tube,photo;in vec3 p;in vec3 g;in vec3 c;in float live,t;out vec4 o;
+void main(){if(live<.5)discard;vec3 l=ego-eye;float k=dot(g-eye,l)/dot(l,l),s=t*(1.-smoothstep(cut,cut+soft,g.y));if(tube>0.&&k<.9)s*=smoothstep(tube*.5,tube,length(g-eye-l*clamp(k,0.,1.))/(.4+.6*max(k,0.)));
+  if(s<.5)discard;
+  vec3 a=mix(vec3(.18,.38,.9),c,t);o=vec4(clamp(mix(a,texture(shot,p.xy/p.z*lens+.5).rgb*gain,photo*t),0.,1.),1.);if(net>0.)o.rgb=grid(o.rgb,g,normalize(cross(dFdx(g),dFdy(g))),length(g-eye)/px);}`
+
 // The finished world: one continuous surface, in patches that each carry one photo
 const skinVS = `precision highp float;in vec4 position,color;uniform mat4 modelViewMatrix,projectionMatrix,modelMatrix;uniform vec3 lo,ext;out vec3 p;out vec3 g;out vec4 d;
 void main(){p=lo+position.xyz*ext;d=color;g=(modelMatrix*vec4(p,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`
 const skinFS = `precision highp float;${GRID}uniform float px;uniform sampler2D shot;uniform vec3 gain,eye,ego;uniform vec2 lens;uniform float cut,soft,tube,photo,done;in vec3 p;in vec3 g;in vec4 d;out vec4 o;
-void main(){if(d.a<-.012)discard;vec3 l=ego-eye;float k=dot(g-eye,l)/dot(l,l),s=done*(1.-smoothstep(cut,cut+soft,g.y));if(tube>0.&&k<.9)s*=smoothstep(tube*.5,tube,length(g-eye-l*clamp(k,0.,1.))/(.4+.6*max(k,0.)));
-  if(s<1.){vec2 q=floor(gl_FragCoord.xy);if(s<=fract(52.9829189*fract(dot(q,vec2(.06711056,.00583715))))+.001)discard;}
+void main(){if(d.a<-.012)discard;vec3 l=ego-eye;float k=dot(g-eye,l)/dot(l,l),s=1.-smoothstep(cut,cut+soft,g.y);if(tube>0.&&k<.9)s*=smoothstep(tube*.5,tube,length(g-eye-l*clamp(k,0.,1.))/(.4+.6*max(k,0.)));
+  if(s<.5)discard;if(done<1.){vec2 q=floor(gl_FragCoord.xy);if(done<=fract(52.9829189*fract(dot(q,vec2(.06711056,.00583715))))+.001)discard;}
   o=vec4(clamp(texture(shot,p.xy/p.z*lens+.5).rgb*gain+d.rgb*127./255.,0.,1.),1.);if(net>0.)o.rgb=grid(o.rgb,g,normalize(cross(dFdx(g),dFdy(g))),length(g-eye)/px);}`
 
-// Places no picture reached: smooth patches in the colours around them
-const fillFS = skinFS.replace('texture(shot,p.xy/p.z*lens+.5).rgb*gain+d.rgb*127./255.', 'd.rgb').replace('if(d.a<-.012)discard;', '')
+// Places no picture reached: the texture around them carried on, or at least its colours
+const fillVS = skinVS.replace('in vec4 position,color;', 'in vec4 position,color;in vec2 uv;out vec2 w;').replace('d=color;', 'd=color;w=uv;')
+const fillFS = skinFS.replace('texture(shot,p.xy/p.z*lens+.5).rgb*gain+d.rgb*127./255.', 'mix(d.rgb,texture(shot,w).rgb,step(.5,d.a)*photo)').replace('if(d.a<-.012)discard;', '').replace('in vec4 d;', 'in vec4 d;in vec2 w;')
 
 // Shading from depth alone: darkens creases, closes hairline gaps, fades into the sky
 const post = new T.ShaderMaterial({
@@ -125,7 +134,7 @@ function addChunk(h, buf, at) {
   if (!old) newest = h.id
   const mesh = new T.Points(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: cloudVS, fragmentShader: cloudFS, uniforms: { ...U, lo: { value: lo }, ext: { value: ext }, rad: { value: h.rad }, grow: { value: 1 }, born: { value: calm ? -99 : U.now.value }, reach: { value: Math.max(ext.z, .01) }, ms: { value: 1 }, photo: { value: 0 }, lens: { value: new T.Vector2(...h.lens || [1, 1]) }, tex: { value: new T.Vector2(1, 1) }, shot: { value: blank }, gain: { value: V(...h.gain || [1, 1, 1]) } } }))
   mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(h.m); mesh.frustumCulled = false
-  const c = { h, mesh, at: old ? old.at : deck.tick(), n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); chunks.set(h.id, c); world.add(mesh); total += h.n
+  const c = { h, mesh, at: old ? old.at : deck.tick(), n: h.n, r50: h.r50, ball: new T.Sphere() }; place(c); join(c); chunks.set(h.id, c); world.add(mesh); total += h.n
   if (chunks.size === 2) { $('empty').hidden = true; greet() } hunch.tell(); $('finish').hidden = chunks.size < 6; if (h.photo) develop(c, c.shot = new Blob([new Uint8Array(buf, at + h.n * 16, h.photo)], { type: 'image/jpeg' }))
   // floor height near the camera, for the trail
   if (h.n > 500) {
@@ -144,7 +153,37 @@ async function develop(c, blob) {
   const t = new T.Texture(b); t.flipY = false; t.generateMipmaps = true; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.anisotropy = 8; t.needsUpdate = true; t.onUpdate = () => { t.onUpdate = null; b.close() }
   const u = c.mesh.material.uniforms; u.tex.value.set(b.width, b.height); u.shot.value = c.photo = t; c.fade = U.now.value; gl.initTexture(t)
 }
-function drop(c) { world.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose(); c.photo?.dispose() }
+/** Which pixel of its photo each point came from; undefined when that is unclear. */
+function lattice(h, q) {
+  const all = h.grid ? [h.grid] : [280, 336, 448, 512].map(l => h.lens[1] > h.lens[0] ? [l, l * 3 / 4] : [l * 3 / 4, l]), step = Math.max(1, h.n / 400 | 0); let best, off = .12
+  const at = (i, k) => (h.lo[k] + q[i * 4 + k] / 65535 * h.size[k])
+  for (const [w, g] of all) { let s = 0, n = 0; for (let i = 0; i < h.n; i += step, n++) { const z = at(i, 2), x = (at(i, 0) / z * h.lens[0] + .5) * w - .5, y = (at(i, 1) / z * h.lens[1] + .5) * g - .5; s += Math.abs(x - Math.round(x)) + Math.abs(y - Math.round(y)) } if (s / n / 2 < off) { off = s / n / 2; best = [w, g] } }
+  return best
+}
+/** Join neighbouring points into triangles. Leaves the discs only along the edge, where they round off the steps. */
+function join(c) {
+  const { h, mesh } = c, g = mesh.geometry.attributes, q = g.position.array, size = h.n > 200 && h.lens && lattice(h, q); if (!size) return
+  let [W, H] = size, at = new Int32Array(W * H).fill(-1); const z = new Float32Array(h.n)
+  for (let i = 0; i < h.n; i++) { z[i] = h.lo[2] + q[i * 4 + 2] / 65535 * h.size[2]; const x = Math.round(((h.lo[0] + q[i * 4] / 65535 * h.size[0]) / z[i] * h.lens[0] + .5) * W - .5), y = Math.round(((h.lo[1] + q[i * 4 + 1] / 65535 * h.size[1]) / z[i] * h.lens[1] + .5) * H - .5); if (x >= 0 && y >= 0 && x < W && y < H) at[y * W + x] = i }
+  let next = 0, thin = false; for (let i = 0; i < at.length - 1; i++) if (at[i] >= 0 && at[i + 1] >= 0) next++
+  if (next < h.n * .7) {                                                  // a thinned-out copy: one point in every two by two pixels
+    const w = W >> 1, g = H >> 1, t = new Int32Array(w * g).fill(-1); for (let y = 0; y < g * 2; y++) for (let x = 0; x < w * 2; x++) { const i = at[y * W + x]; if (i >= 0) t[(y >> 1) * w + (x >> 1)] = i } at = t; W = w; H = g; thin = true
+  }
+  const owner = new Uint8Array(h.n); if (thin) for (let i = 0; i < h.n; i++) owner[i] = 1; for (const i of at) if (i >= 0) owner[i] = 0      // points left out because another stands for them
+  const was = at.slice(); for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const k = y * W + x; if (was[k] >= 0) continue; const s = [was[k - 1], was[k + 1], was[k - W], was[k + W]].filter(i => i >= 0); if (s.length > 2) at[k] = s[0] }      // a lone missing point: let its neighbour reach across
+  const ix = new Uint32Array(W * H * 6), around = new Uint8Array(h.n); let n = 0
+  const tri = (a, b, d) => { if (a === b || b === d || a === d) return; const lo = Math.min(z[a], z[b], z[d]); if (Math.max(z[a], z[b], z[d]) - lo > .07 * lo) return; ix[n++] = a; ix[n++] = b; ix[n++] = d; around[a]++; around[b]++; around[d]++ }
+  for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
+    const k = y * W + x, a = at[k], b = at[k + 1], d = at[k + W], e = at[k + W + 1], m = (a >= 0) + (b >= 0) + (d >= 0) + (e >= 0); if (m < 3) continue
+    if (m === 4) { tri(a, d, b); tri(b, d, e) } else if (a < 0) tri(b, d, e); else if (e < 0) tri(a, d, b); else if (b < 0) tri(a, d, e); else tri(a, e, b)
+  }
+  if (n < 300) return; const rim = []; for (let i = 0; i < h.n; i++) if (around[i] < (thin ? 6 : 5) && (around[i] || !thin || !owner[i])) rim.push(i)
+  const share = index => { const s = new T.BufferGeometry(); for (const k in g) s.setAttribute(k, g[k]); s.setIndex(index); s.boundingSphere = mesh.geometry.boundingSphere; return s }, u = mesh.material.uniforms
+  const skin = new T.Mesh(share(new T.BufferAttribute(ix.slice(0, n), 1)), new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: joinVS, fragmentShader: joinFS, uniforms: u }))
+  const edge = new T.Points(share(new T.BufferAttribute(new Uint32Array(rim), 1)), new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: cloudVS, fragmentShader: cloudFS, uniforms: { ...u, size: { value: thin ? .75 : .9 }, grow: { value: 1 } } }))
+  c.solid = [skin, edge]; c.tris = n / 3; for (const o of c.solid) { o.frustumCulled = false; o.visible = false; mesh.add(o) }
+}
+function drop(c) { c.solid?.forEach(o => { o.geometry.dispose(); o.material.dispose() }); world.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose(); c.photo?.dispose() }
 function place(c) { c.mesh.matrixWorldNeedsUpdate = true; const s = Math.hypot(...c.mesh.matrix.elements.slice(0, 3)); c.ms = c.mesh.material.uniforms.ms.value = s; c.ball.copy(c.mesh.geometry.boundingSphere).applyMatrix4(c.mesh.matrix) }
 function hide(id, idx) {
   const c = chunks.get(id); if (!c) return; const a = c.mesh.geometry.attributes.position
@@ -167,8 +206,10 @@ function addSkin(h, buf, at) {
   m.matrixAutoUpdate = false; m.matrix = c.mesh.matrix; m.matrixWorldNeedsUpdate = true; m.frustumCulled = false; m.userData = { raw: packed(h, buf.slice(at)), id: h.id, ball: new T.Sphere() }; parts.push(m)
 }
 function addFill(h, buf, at) {
-  const g = new T.BufferGeometry(); let k = at; g.setAttribute('position', new T.BufferAttribute(new Uint16Array(buf.slice(k, k += h.nv * 8)), 4, true)); g.setAttribute('color', new T.BufferAttribute(new Uint8Array(buf.slice(k, k += h.nv * 4)), 4, true)); g.setIndex(new T.BufferAttribute(new Uint32Array(buf.slice(k, k + h.nt * 12)), 1))
-  filling = new T.Mesh(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, side: T.DoubleSide, vertexShader: skinVS, fragmentShader: fillFS, uniforms: { ...U, lo: { value: V(...h.lo) }, ext: { value: V(...h.size) } } })); filling.frustumCulled = false; filling.visible = false; filling.userData.raw = packed(h, buf.slice(at))
+  const g = new T.BufferGeometry(); let k = at; g.setAttribute('position', new T.BufferAttribute(new Uint16Array(buf.slice(k, k += h.nv * 8)), 4, true)); g.setAttribute('color', new T.BufferAttribute(new Uint8Array(buf.slice(k, k += h.nv * 4)), 4, true)); g.setIndex(new T.BufferAttribute(new Uint32Array(buf.slice(k, k += h.nt * 12)), 1)); const U2 = { shot: { value: blank }, photo: { value: 0 } }
+  g.setAttribute('uv', h.jpg ? new T.BufferAttribute(new Uint16Array(buf.slice(k, k += h.nv * 4)), 2, true) : new T.BufferAttribute(new Uint8Array(h.nv * 2), 2, true))
+  if (h.jpg) createImageBitmap(new Blob([new Uint8Array(buf, k, h.jpg)], { type: 'image/jpeg' })).then(b => { const x = new T.Texture(b); x.flipY = false; x.minFilter = T.LinearFilter; x.generateMipmaps = false; x.needsUpdate = true; U2.shot.value = x; U2.photo.value = 1; g.addEventListener('dispose', () => x.dispose()) }).catch(() => {})
+  filling = new T.Mesh(g, new T.RawShaderMaterial({ glslVersion: T.GLSL3, side: T.DoubleSide, vertexShader: fillVS, fragmentShader: fillFS, uniforms: { ...U, ...U2, lo: { value: V(...h.lo) }, ext: { value: V(...h.size) } } })); filling.frustumCulled = false; filling.visible = false; filling.userData.raw = packed(h, buf.slice(at))
 }
 function finishEnd(d) {        // everything is here: swap in one go
   const fresh = parts || []; strip(); for (const m of fresh) { skins.set(m.userData.id, m); m.visible = false; world.add(m) } fill = filling; filling = null; if (fill) world.add(fill); dress(); $('finish').hidden = !skins.size; shine.show(skins.size > 0)
@@ -380,9 +421,10 @@ function detail() {
   })
   if (fill) fill.visible = U.done.value > 0 && !deck.re.on && !hunch.has
   skins.forEach((m, id) => { const c = chunks.get(id), b = m.userData.ball; m.matrixWorldNeedsUpdate = true; b.copy(m.geometry.boundingSphere).applyMatrix4(m.matrix); m.visible = U.done.value > 0 && !!c && (!deck.re.on || c.at <= deck.re.T) && fr.intersectsSphere(b); m.renderOrder = b.center.distanceTo(cam.position) - b.radius - 1e4 })
+  let room = 2.6e6 * Math.max(gov.q, .25)                    // triangles to spend, nearest places first
   const budget = 6.5e5 * Math.max(gov.q, .4), k = Math.min(1, budget / Math.max(sum, 1)); gov.drawn = 0
   list.sort((a, b) => a.d - b.d)                             // nearest first: hidden surface is skipped early
-  for (const c of list) { c.mesh.renderOrder = i++; const f = c.f * k, n = Math.ceil(c.n * f); c.mesh.geometry.setDrawRange(0, n); c.mesh.material.uniforms.grow.value = Math.min(4.5, 1 / Math.sqrt(f)); gov.drawn += n; if (c.fade) { const u = c.mesh.material.uniforms.photo; u.value = Math.min(1, (U.now.value - c.fade) * 3); if (u.value === 1) c.fade = 0 } }
+  for (const c of list) { c.mesh.renderOrder = i++; if (c.solid) { const on = room > c.tris && !hunch.busy; if (on) room -= c.tris; for (const o of c.solid) { o.visible = on; o.renderOrder = c.mesh.renderOrder } if (on) { c.mesh.geometry.setDrawRange(0, 0); gov.drawn += c.n; if (c.fade) { const u = c.mesh.material.uniforms.photo; u.value = Math.min(1, (U.now.value - c.fade) * 3); if (u.value === 1) c.fade = 0 } continue } } const f = c.f * k, n = Math.ceil(c.n * f); c.mesh.geometry.setDrawRange(0, n); c.mesh.material.uniforms.grow.value = Math.min(4.5, 1 / Math.sqrt(f)); gov.drawn += n; if (c.fade) { const u = c.mesh.material.uniforms.photo; u.value = Math.min(1, (U.now.value - c.fade) * 3); if (u.value === 1) c.fade = 0 } }
 }
 const metre = () => path.length > 2 ? clamp(-floor / 1.45, .3, 4) : unit
 const way = guide({

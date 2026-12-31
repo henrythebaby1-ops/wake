@@ -37,7 +37,7 @@ export async function live({ handle, binary, on }) {
     else if (d.type === 'ready') { if (!ready) { ready = true; on.ready() } }
     else if (d.type === 'fail') on.fail(d.why)
   }
-  worker.postMessage({ type: 'start', model: here('../model/'), py: { engine: here('py/engine.py'), wire: here('py/wire.py'), fuse: here('py/fuse.py'), coach: here('py/coach.py'), web: here('py/web.py') } })
+  worker.postMessage({ type: 'start', model: here('../model/'), py: { engine: here('py/engine.py'), wire: here('py/wire.py'), fuse: here('py/fuse.py'), weave: here('py/weave.py'), coach: here('py/coach.py'), web: here('py/web.py') } })
 
   await Promise.all([script(here('vendor/peerjs.min.js')), script(here('vendor/qrcode.js'))])
   const picture = data => {
