@@ -158,7 +158,7 @@ function summary() {
 function tell(d, ms) {
   state = d.state; guide = d.guide || null; coach = tips && !film && !['loading', 'busy'].includes(d.state) ? d.coach || null : null; show()
   failed = 0; lag += (ms - lag) * .1; quality = lag > 140 ? .55 : lag > 80 ? .7 : .82
-  if (guide && d.state !== 'lost') { say('on', guide.text); document.body.classList.add('guided') } else if (d.state === 'loading') say('wait', 'Connected. Your computer is getting ready'); else if (d.state === 'lost') { say('bad', 'Stop. Point back'); document.body.classList.add('warn') } else if (coach) {
+  if (guide && d.state !== 'lost') { say('on', guide.text); document.body.classList.add('guided') } else if (d.state === 'loading') say('wait', 'Connected. Your computer is getting ready'); else if (d.state === 'lost' && (!coach || coach.kind === 'lost')) { say('bad', 'Stop. Point back'); document.body.classList.add('warn') } else if (coach) {
     const loud = ['fast', 'dark'].includes(coach.kind), look = ['gap', 'side', 'down', 'blind', 'spots'].includes(coach.kind); say(loud ? 'bad' : 'on', coach.text); document.body.classList.toggle('warn', loud); document.body.classList.toggle('gap', look)
     if (loud && performance.now() - rung > 2500) { rung = performance.now(); navigator.vibrate?.(80) }
   }
