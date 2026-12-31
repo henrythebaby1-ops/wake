@@ -86,11 +86,37 @@ Everything can be done from the keyboard: `Tab` to move between controls, arrow 
 
 ## Which model
 
+| Name | Made from | Good for |
+|---|---|---|
+| **Wake** (default) | DuneMASt3R small, fine-tuned | Walking around rooms |
+| **Dozing** | The same, smaller pictures | Quickest updates, less detail |
+| **Lucid** | The same, larger pictures | Finer detail, about half the speed |
+| **Dreaming** | DuneMASt3R base, original | Steadier shapes. Walk slowly |
+| **Null** (Mac only) | Full MASt3R, original | The most exact and the slowest |
+| Small (Mac only) | DuneMASt3R small, original | Long corridors |
+
+### What fine-tuning changed
+
+Wake's small model was trained for 1,200 more steps, in three rounds, on [TUM RGB-D](https://cvg.cit.tum.de/data/datasets/rgbd-dataset) and [ETH3D SLAM](https://www.eth3d.net) recordings, then blended with the original (75% to 25%). These tests use places it was never trained on.
+
+| | Original | Fine-tuned |
+|---|---|---|
+| Depth error, two real rooms | 5.1% | 2.7% |
+| Camera turn error, two real rooms | 2.6° | 1.1° |
+| Path error in the app, office (7.8 m) | 19 cm | 7 cm |
+| Path error in the app, cabinet (5.6 m) | 16 cm | 10 cm |
+| Lost its place, longer real walk (14.4 m) | 50% of the time | 6% of the time |
+| Path error, computer-made corridor (27.5 m) | **8 cm** | 41 cm |
+
+It learned from room-sized recordings, so the original is still better in the long corridor. The two test rooms come from the same collection as part of the training data, filmed with similar cameras. Each path test is a single run.
+
+### Speed and memory
+
 Measured on an M1 with 16 GB. "Update" is one new view: encode plus decode, on its own.
 
 | Model | Input | Update | Peak model memory | Camera step error |
 |---|---|---|---|---|
-| **DuneMASt3R small** (default) | 336×252 | 0.26 s | 1.6 GB | 1.2°, 6.5 cm |
+| DuneMASt3R small, original or fine-tuned | 336×252 | 0.26 s | 1.6 GB | 1.2°, 6.5 cm |
 | DuneMASt3R base | 448×336 | 0.53 s | 2.3 GB | 0.6°, 7.6 cm |
 | MASt3R ViT-Large | 512×384 | 0.84 s | 2.8 GB | 0.15°, 1.7 cm |
 | StreamVGGT, ported to the Mac | 336×252 | 0.75 s, rising to 1.8 s after 39 frames | 2.5 GB, rising to 4.1 GB | lost its position at the first corner |
@@ -164,6 +190,8 @@ The check makes mistakes in both directions, so look at what people share before
 ## Licences
 
 The model weights download from their authors and are not in this repository. [VGGT-1B](https://huggingface.co/facebook/VGGT-1B) by Meta is **CC BY-NC 4.0**, the other mapping models are **CC BY-NC-SA 4.0: non-commercial use only**. [MASt3R](https://github.com/naver/mast3r) and [DUNE](https://github.com/naver/dune) are by Naver Labs Europe, mlx-mast3r is Apache-2.0. three.js, PeerJS and CLIP are MIT, and the picture check's other model, [vit-base-nsfw-detector](https://huggingface.co/AdamCodd/vit-base-nsfw-detector), is Apache-2.0. Street pictures belong to their Panoramax contributors, who are named in the viewer.
+
+Wake's [fine-tuned model](https://github.com/henrythebaby1-ops/wake/releases/tag/models-1) is a change to Naver's DuneMASt3R and keeps its licence, CC BY-NC-SA 4.0. It was trained on TUM RGB-D (CC BY 4.0) and ETH3D SLAM (CC BY-NC-SA 4.0). Polish uses NVIDIA's [Difix](https://huggingface.co/nvidia/difix), for non-commercial research and evaluation only. The fonts are Source Sans 3 and IBM Plex Mono (SIL Open Font License).
 
 Guess missing uses [LaMa](https://github.com/advimman/lama) (Apache 2.0). Insomnia uses [TripoSR](https://github.com/VAST-AI-Research/TripoSR) (MIT), [IS-Net](https://github.com/xuebinqin/DIS) (Apache 2.0), [Qwen3.5-4B](https://huggingface.co/mlx-community/Qwen3.5-4B-MLX-4bit) (Apache 2.0) and [Manifold](https://github.com/elalish/manifold) (Apache 2.0).
 

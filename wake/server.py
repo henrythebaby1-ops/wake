@@ -137,7 +137,7 @@ class App:
         ws = web.WebSocketResponse(heartbeat=20, compress=False, max_msg_size=3 << 20); await ws.prepare(req)
         q = asyncio.Queue()
         await ws.send_str(json.dumps(dict(type="hello", url=self.phone_url, want=self.engine.want, carve=self.engine.carve,
-                                          models={k: dict(label=v["label"], note=v.get("note", ""), made="Fine-tuned" if v.get("tuned") else "Original") for k, v in MODELS.items() if k not in ("base", "full")})))
+                                          models={k: dict(label=v["label"], note=v.get("note", ""), made="Fine-tuned" if v.get("tuned") else "Original") for k, v in MODELS.items() if k not in ("fast", "smallhd", "base", "full")})))
         # register first, then send the past; a chunk that arrives twice simply replaces itself
         self.hub.clients[ws] = q
         snap, path = self.engine.snapshot()
@@ -265,7 +265,7 @@ class App:
 
 def main():
     p = argparse.ArgumentParser(prog="wake", description="Turn your phone's camera into a live 3D world on this Mac.")
-    p.add_argument("--model", choices=MODELS, default="small"); p.add_argument("--video", help="play a video file or a folder of .jpg frames instead of a phone")
+    p.add_argument("--model", choices=MODELS, default="wake"); p.add_argument("--video", help="play a video file or a folder of .jpg frames instead of a phone")
     p.add_argument("--port", type=int, default=8000); p.add_argument("--phone-port", type=int, default=8443)
     p.add_argument("--gallery", default=str(Path.home() / "Library/Application Support/Wake/gallery"), help="folder of the shared Half Awake gallery")
     p.add_argument("--host", help="address the phone should use, if the automatic choice is wrong")
