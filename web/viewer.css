@@ -75,7 +75,7 @@ ol{padding-left:20px;color:var(--soft);display:grid;gap:7px;margin-bottom:18px}o
 .qr{background:#fff;border-radius:16px;padding:14px;line-height:0;border:1px solid var(--line)}
 #toast{position:fixed;left:50%;top:84px;z-index:3;transform:translateX(-50%);background:var(--ink);color:light-dark(#fff,#17191c);padding:10px 16px;border-radius:12px;max-width:min(520px,calc(100% - 32px))}
 #toast:empty{padding:0;background:none}
-#finish,#sound,#replay{border-radius:14px;min-height:50px;white-space:nowrap}#finish[aria-pressed=true],#sound[aria-pressed=true],#replay[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+#finish,#guess,#sound,#replay{border-radius:14px;min-height:50px;white-space:nowrap}#finish[aria-pressed=true],#guess[aria-pressed=true],#sound[aria-pressed=true],#replay[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
 #sound{position:relative}#sound::after{content:"";position:absolute;left:16px;right:16px;bottom:8px;height:3px;border-radius:2px;background:currentColor;transform:scaleX(var(--level,0));transform-origin:left;transition:transform .12s linear}
 #transport{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);width:min(700px,calc(100% - 24px));display:flex;align-items:center;gap:12px;background:var(--glass);border:1px solid var(--line);border-radius:18px;padding:8px;backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5)}
 #transport button{background:var(--press);backdrop-filter:none;-webkit-backdrop-filter:none;flex:none}#playpause{width:48px;padding:0;display:grid;place-items:center;background:var(--ink)!important;color:light-dark(#fff,#17191c)}
@@ -103,3 +103,5 @@ ol{padding-left:20px;color:var(--soft);display:grid;gap:7px;margin-bottom:18px}o
 #modeler .side{overflow:auto;gap:14px;display:flex;flex-direction:column;padding:24px}#modeler .side p{color:var(--soft)}#modeler label:not(.row){display:grid;gap:6px}#modeler input[type=range]{width:100%;accent-color:var(--blue)}#modeler select{font:inherit;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--press);color:inherit;padding:0 12px}#modeler button:disabled{opacity:.45;cursor:default}
 @media(max-width:700px){#modeler[open]{grid-template-columns:1fr;grid-template-rows:1fr auto}#modeler .side{max-height:48vh}}
 @media(max-width:1000px){.dock{flex-wrap:wrap;justify-content:center;width:calc(100% - 24px)}}
+@media(min-width:861px) and (max-width:1620px){#live{bottom:88px}.replaying #live{bottom:150px}}
+.dock button{white-space:nowrap}
