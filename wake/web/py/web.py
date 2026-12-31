@@ -57,7 +57,7 @@ def load(): engine._ensure_model()
 line = deque()          # Coma: pictures waiting for their turn
 
 
-def behind(): return time.time() - line[0][2] if line else 0.
+def behind(): return line[-1][2] - line[0][2] if line else 0.              # seconds of video still to look at
 
 
 def frame(jpg, meta):
@@ -90,8 +90,10 @@ def step():
     """One mapping step, or a look for known places when mapping has nothing to do."""
     global work, urgent
     if line and not urgent:
-        follow()
-        if engine._map_next() or line: return True
+        follow(); n = engine.misses; did = engine._map_next()
+        if engine.misses > n:                                   # this one did not fit: move on a little instead of trying its twin
+            for _ in range(min(2, len(line) - 1)): line.popleft()
+        if did or line: return True
     if engine.wanted and len(engine.kfs) >= 2: work, urgent, engine.coach.at = None, True, 0; engine.coach.survey()      # someone is waiting for their model
     if urgent: return polish()
     if engine._map_next(): return True
