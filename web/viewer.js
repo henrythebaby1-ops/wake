@@ -322,14 +322,15 @@ function sleepOn(on) {
   coma = on; orb = null; send({ do: 'coma', on }); $('coma').hidden = !on; $('comaButton').setAttribute('aria-pressed', on); document.body.classList.toggle('coma', on)
   if (on) { rounds(null); if (!S.phone && !chunks.size) $('emptyConnect').click() }
 }
-function rounds(o) {
+function rounds(o, behind = 0) {
   orb = o?.p ? o : null; const n = o?.sides.length || 12, at = (a, r) => `${(Math.cos(a) * r).toFixed(1)} ${(Math.sin(a) * r).toFixed(1)}`
   $('comaRing').innerHTML = Array.from({ length: n }, (_, i) => { const a = (i + .06) * 2 * Math.PI / n, b = (i + .94) * 2 * Math.PI / n; return `<path d="M${at(a, 38)}A38 38 0 0 1 ${at(b, 38)}" class="${o?.sides[i] === '1' ? 'got' : ''}"/>` }).join('') + `<rect x="-11" y="-11" width="22" height="22" rx="4" class="${o?.top ? 'got' : ''}"/>` + (o?.here != null ? `<circle r="6" cx="${Math.cos(o.here * 2 * Math.PI / n) * 38}" cy="${Math.sin(o.here * 2 * Math.PI / n) * 38}"/>` : '')
-  const it = o?.name ? 'the ' + o.name : 'the object', text = !o?.p ? 'Point your phone at an object and step sideways.' : o.done ? 'Every side is filmed. Make the model.' : o.got >= n - 1 ? `Now film ${it} from above.` : `${o.got} of ${n} sides filmed. Walk around ${it}.`
+  const it = o?.name ? 'the ' + o.name : 'the object'; let text = !o?.p ? 'Point your phone at an object and step sideways.' : o.done ? 'Every side is filmed. Make the model.' : o.got >= n - 1 ? `Now film ${it} from above.` : `${o.got} of ${n} sides filmed. Walk around ${it}.`
+  if (o?.p && behind > 2) text += ` Still working through the last ${Math.round(behind)} seconds of video.`
   if ($('comaSay').textContent !== text) $('comaSay').textContent = text; $('comaMake').disabled = !orb || o.got < 3
 }
 $('comaButton').onclick = () => { $('tools').hidden = true; if (mode === 'test') return toast('Coma needs your phone. Go back to the start and choose computer.'); sleepOn(!coma) }; $('comaEnd').onclick = () => sleepOn(false)
-$('comaMake').onclick = () => { if (!orb || S.finishing) return; S.finishing = .01; S.what = 'object'; status(); send({ do: 'object' }); toast('Making the model. This takes a few seconds.') }
+$('comaMake').onclick = () => { if (!orb || S.finishing) return; S.finishing = .01; S.what = 'object'; status(); send({ do: 'object' }); toast(S.behind > 2 ? 'Finishing the last pictures, then making the model.' : 'Making the model. This takes a few seconds.') }
 function carved(d, buf, at) { if (!d.n) return toast('There isn’t enough of it in the scan yet. Film more sides, then try again.'); if (maker.open(V(...d.p), clamp(d.r * 1.9 / (d.metre || metre()), .1, 1.5), new Float32Array(buf.slice(at, at + d.n * 36)), d.metre, new Float32Array(buf.slice(at + d.n * 36, at + d.n * 36 + d.air * 12)))) toast('') }
 $('scan').onclick = () => { scanning = !scanning; $('scan').setAttribute('aria-pressed', scanning); document.body.classList.toggle('scanning', scanning); if (scanning) { document.exitPointerLock?.(); toast(chunks.size ? 'Click an object to turn it into a model you can change.' : 'Connect your phone and film something first.') } }
 canvas.addEventListener('pointerdown', e => { press = [e.clientX, e.clientY] })
@@ -392,7 +393,8 @@ const hunch = guesser({ gl, world, U, chunks, skins, cam, replay, blank: () => 0
 const shine = polisher({ gl, cam, replay, get unit() { return unit }, playing: () => deck.re.on, toast: m => toast(m) })
 let last = performance.now()
 function frame(now) {
-  requestAnimationFrame(frame); const ms = now - last, dt = Math.min(ms / 1000, .1); last = now; U.now.value = now / 1000; govern(ms); fit()
+  requestAnimationFrame(frame); const catching = coma && S.behind > 2; if (catching && now - last < 95) return             // Coma is behind: leave the graphics chip to it
+  const ms = now - last, dt = Math.min(ms / 1000, .1); last = now; U.now.value = now / 1000; if (!catching) govern(ms); fit()
   for (let i = moving.length; i--;) { const m = moving[i], k = clamp((U.now.value - m.t) / .8, 0, 1), e = k * k * (3 - 2 * k); for (let j = 0; j < 16; j++) m.c.mesh.matrix.elements[j] = m.a.elements[j] + (m.b.elements[j] - m.a.elements[j]) * e; place(m.c); if (k === 1) moving.splice(i, 1) }
   U.done.value = calm ? +finished : clamp(U.done.value + (finished ? dt : -dt) * 1.6, 0, 1); deck.frame(); reveal(); glide(now, dt); drive(dt); rp.copy(egoP).sub(cam.position); { const far = rp.length() / unit; deck.aim(far < .3 ? 0 : clamp(rp.normalize().dot(fwd.set(1, 0, 0).applyQuaternion(cam.quaternion)) * .8, -.8, .8), far) } way.frame(now, dt, calm)
   cam.near = .02 * unit; cam.far = 120 * unit; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); detail()
@@ -417,6 +419,7 @@ function status() {
   $('empty').hidden = !!replay && !mode || mode === 'test' || chunks.size > 0 || !!S.fail || seen
   if (replay && mode !== 'computer') return
   const el = $('status'), [c, m] = S.fail ? ['bad', S.fail] : S.get ? ['busy', S.get] : S.loading ? ['busy', 'Loading the model'] : S.off ? ['bad', 'Wake has stopped on this Mac. Start it again.'] : !S.model ? ['busy', 'Starting up'] :
+    S.finishing != null && S.what === 'object' && S.behind > 1 ? ['busy', `Finishing the video: ${Math.round(S.behind)} s left`] :
     S.finishing != null ? ['busy', `${{ get: 'Getting the VGGT model', best: 'Measuring everything again', object: 'Making the model' }[S.what] || 'Making it realistic'}: ${Math.round(S.finishing * 100)}%`] : S.state === 'lost' ? ['bad', 'Lost the way. Point the phone at something already mapped.'] : S.state === 'paused' ? ['', chunks.size ? 'Phone paused. The world is still here.' : 'Phone paused'] : S.state === 'tracking' ? ['on', 'Mapping live'] : ['', 'Waiting for your phone']
   if (el.className !== c) el.className = c; const s = el.lastElementChild; if (s.textContent !== m) s.textContent = m
 }
@@ -534,7 +537,7 @@ function handle(d, buf, at) {
     case 'loaded': S.loading = false; S.get = null; got = false; mark(d.model); status(); break
     case 'error': S.loading = false; S.get = null; got = false; toast(d.message); break
     case 'hello': models(d.models, d.want); $('carve').checked = d.carve; $('qr').src = 'qr.svg'; clear(); S = {}; break
-    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, finishing: S.finishing, what: S.what, ...d }; status(); if (coma) { if (d.coma) rounds(d.coma); else send({ do: 'coma', on: true }) } if (d.best) { $('bestrow').hidden = false; $('best').checked = d.best.on; if (!d.best.ready) $('bestnote').textContent = 'VGGT measures everything again when you stop. Takes minutes. First use downloads 3.8 GB.' } if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
+    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, finishing: S.finishing, what: S.what, ...d }; status(); if (coma) { if (d.coma) rounds(d.coma, d.behind); else send({ do: 'coma', on: true }) } if (d.best) { $('bestrow').hidden = false; $('best').checked = d.best.on; if (!d.best.ready) $('bestnote').textContent = 'VGGT measures everything again when you stop. Takes minutes. First use downloads 3.8 GB.' } if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
   }
 }
 let ws, engine; const send = d => engine ? engine.send(d) : ws?.readyState === 1 && ws.send(JSON.stringify(d))
