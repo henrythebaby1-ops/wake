@@ -82,7 +82,7 @@ def polish():
     try:
         f = round(next(work), 2)
         if at != engine.epoch: raise StopIteration
-        emit("finishing", dict(f=f))
+        emit("finishing", dict(f=f, what=engine.doing))
     except StopIteration: work = None; emit("finishing", dict(f=None, ok=True))
     except Exception: work = None; emit("finishing", dict(f=None)); raise
     return True
@@ -94,6 +94,8 @@ def stats(): return json.dumps(dict(type="stats", **{k: v for k, v in engine.sta
 def command(do, on=None):
     if do == "reset": engine.reset()
     elif do == "finish": engine.asked = True
+    elif do == "coma": engine.coach.focus(on)
+    elif do == "object": engine.wanted = True
     elif do == "carve": engine.carve = bool(on)
     elif do == "model": engine.set_model(on)
 

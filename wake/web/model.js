@@ -1,5 +1,6 @@
 // Turns one scanned object into a clean model made of squares, and lets you change it point by point.
 import * as T from 'three'
+import { FORMATS, write } from './formats.js'
 const $ = id => document.getElementById(id), V = (...a) => new T.Vector3(...a), clamp = (x, a, b) => Math.min(b, Math.max(a, x))
 
 /** All surface points within R of a spot: position, normal and colour, nine numbers each. */
@@ -21,11 +22,13 @@ export function gather(chunks, at, R, most = 90000) {
   const thin = new Float32Array(most * 9), f = n / most; for (let i = 0; i < most; i++) { const j = Math.floor(i * f) * 9; for (let k = 0; k < 9; k++) thin[i * 9 + k] = out[j + k] } return thin
 }
 
+function within(P, at, R) { const out = []; for (let o = 0; o < P.length; o += 9) if ((P[o] - at.x) ** 2 + (P[o + 1] - at.y) ** 2 + (P[o + 2] - at.z) ** 2 < R * R) for (let k = 0; k < 9; k++) out.push(P[o + k]); return new Float32Array(out) }
+
 const FOLD = 2, HUE = 2.5, STEP = .6
 /** Keep the thing that was clicked: drop floor and walls around it, then everything that isn't connected to it. */
-export function isolate(P, at, R) {
+export function isolate(P, at, R, clean = false) {
   const n = P.length / 9, gone = new Uint8Array(n), tol = R * .028, planes = []; let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647
-  for (let round = 0; round < 5; round++) {                              // the largest flat surfaces, one after the other
+  for (let round = clean ? 5 : 0; round < 5; round++) {                              // the largest flat surfaces, one after the other
     let best = null, most = n * .035
     for (let t = 0; t < 90; t++) {
       const i = Math.floor(rnd() * n) * 9; if (gone[i / 9]) continue; const a = P[i + 3], b = P[i + 4], c = P[i + 5], d = a * P[i] + b * P[i + 1] + c * P[i + 2]; let k = 0
@@ -71,7 +74,7 @@ function heading(P) {
 }
 
 /** Points -> closed mesh of squares. grid: how many squares along the longest side. box: straight sides only. */
-export function squares(P, grid, box, planes = []) {
+export function squares(P, grid, box, planes = [], air = null) {
   const a = heading(P), cs = Math.cos(a), sn = Math.sin(a), n = P.length / 9, Q = new Float32Array(P.length), ax = [[], [], []]
   for (let i = 0; i < n; i++) { const o = i * 9; Q.set([P[o] * cs + P[o + 2] * sn, P[o + 1], -P[o] * sn + P[o + 2] * cs, P[o + 3] * cs + P[o + 5] * sn, P[o + 4], -P[o + 3] * sn + P[o + 5] * cs, P[o + 6], P[o + 7], P[o + 8]], o); for (let k = 0; k < 3; k++) ax[k].push(Q[o + k]) }
   const lo = [], hi = []; for (const v of ax) { v.sort((x, y) => x - y); lo.push(v[Math.floor(n * .006)]); hi.push(v[Math.min(n - 1, Math.floor(n * .994))]) }
@@ -90,6 +93,10 @@ export function squares(P, grid, box, planes = []) {
   for (let x = 0; x < N[0]; x++) for (let y = 0; y < N[1]; y++) for (let z = 0; z < N[2]; z++) {
     const k = id(x, y, z), out = x < pad || y < pad || z < pad || x >= N[0] - pad || y >= N[1] - pad || z >= N[2] - pad
     if (w[k] > mean * .06) { f[k] = clamp(d[k] / w[k], -1, 1); known[k] = 1; if (out && f[k] < 0) f[k] = .05 } else if (out) known[k] = 2; else f[k] = 0
+  }
+  if (air) for (let i = 0; i < air.length; i += 3) {                      // the camera looked straight through here, so it is empty
+    const gx = Math.floor((air[i] * cs + air[i + 2] * sn - o0[0]) / h), gy = Math.floor((air[i + 1] - o0[1]) / h), gz = Math.floor((-air[i] * sn + air[i + 2] * cs - o0[2]) / h)
+    for (let c = 0; c < 8; c++) { const x = gx + (c & 1), y = gy + (c >> 1 & 1), z = gz + (c >> 2); if (x < 0 || y < 0 || z < 0 || x >= N[0] || y >= N[1] || z >= N[2]) continue; const k = id(x, y, z); if (!known[k]) { known[k] = 2; f[k] = 1 } }
   }
   // Sides the camera never saw: the inside spreads until it meets seen surface or the object's own straight bounds
   for (let t = 0; t < grid * 5; t++) for (let x = pad; x < N[0] - pad; x++) for (let y = pad; y < N[1] - pad; y++) for (let z = pad; z < N[2] - pad; z++) { const k = id(x, y, z); if (!known[k]) f[k] = Math.max(-1, (f[k - 1] + f[k + 1] + f[k - N[2]] + f[k + N[2]] + f[k - N[1] * N[2]] + f[k + N[1] * N[2]]) / 6 - .09) }
@@ -130,8 +137,9 @@ function whole({ pos, tint, guess, quads }) {
 
 /** w: { chunks, unit, toast(text), save(blob, name) } */
 export function modeler(w) {
-  let gl = null, scene, cam, mesh, wires, dots, ring, m = null, raw = null, cut = null, at = null, chosen = -1, hover = -1, undo = [], drag = null, live = false, dirty = true
+  let own = null, air = null, ruler = null, metre = null, gl = null, scene, cam, mesh, wires, dots, ring, m = null, raw = null, cut = null, at = null, chosen = -1, hover = -1, undo = [], drag = null, live = false, dirty = true
   const view = { yaw: .6, pitch: .4, dist: 1, c: V() }, pane = $('modelView'), ptr = new Map(), P = V(), Q = V(); let spread = 0, edge = 1
+  const unit = () => metre || w.unit                                     // world units in a metre, estimated from how high the phone is held
   function setup() {
     gl = new T.WebGLRenderer({ canvas: pane, antialias: true, alpha: true }); gl.outputColorSpace = T.LinearSRGBColorSpace; scene = new T.Scene(); cam = new T.PerspectiveCamera(40, 1, .01, 100)
     const sun = new T.DirectionalLight('#fff', 1.7); sun.position.set(.5, 1, .8); cam.add(sun); sun.target.position.set(0, 0, -1); cam.add(sun.target); scene.add(cam, new T.HemisphereLight('#fff', '#8a93a0', 1.9))
@@ -146,7 +154,7 @@ export function modeler(w) {
     live = $('modeler').open; if (!live) return; requestAnimationFrame(draw); if (!dirty) return; dirty = false
     const b = pane.getBoundingClientRect(), k = Math.min(devicePixelRatio, 2); if (pane.width !== Math.round(b.width * k) || pane.height !== Math.round(b.height * k)) { gl.setPixelRatio(k); gl.setSize(b.width, b.height, false); cam.aspect = b.width / b.height }
     const c = Math.cos(view.pitch); cam.position.set(Math.sin(view.yaw) * c, Math.sin(view.pitch), Math.cos(view.yaw) * c).multiplyScalar(view.dist).add(view.c); cam.lookAt(view.c); cam.near = view.dist * .02; cam.far = view.dist * 20; cam.updateProjectionMatrix(); cam.updateMatrixWorld()
-    const gap = edge / view.dist * b.height / (2 * Math.tan(cam.fov * Math.PI / 360)); dots.material.size = clamp(gap * .3, 3, 9) * k; ring.material.size = 15 * k; ring.visible = chosen >= 0 || hover >= 0; const i = chosen >= 0 ? chosen : hover; if (i >= 0) ring.position.fromArray(m.pos, i * 3); gl.render(scene, cam)
+    const gap = edge / view.dist * b.height / (2 * Math.tan(cam.fov * Math.PI / 360)); dots.visible = m.guess.length < 1600; wires.material.transparent = true; wires.material.opacity = dots.visible ? 1 : .35; dots.material.size = clamp(gap * .3, 3, 9) * k; ring.material.size = 15 * k; ring.visible = chosen >= 0 || hover >= 0; const i = chosen >= 0 ? chosen : hover; if (i >= 0) ring.position.fromArray(m.pos, i * 3); gl.render(scene, cam)
   }
   /** Hand the changed model to the screen. */
   function show(fresh) {
@@ -159,15 +167,15 @@ export function modeler(w) {
       const g = m.guess.reduce((s, v) => s + v, 0), share = Math.round(100 * g / m.guess.length); $('modelGuess').textContent = share > 2 ? `Orange points (${share}%) are guessed, because the camera never saw that side.` : 'The camera saw every side.'
     }
     mesh.geometry.attributes.position.needsUpdate = true; const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < m.pos.length; i++) { const k = i % 3; lo[k] = Math.min(lo[k], m.pos[i]); hi[k] = Math.max(hi[k], m.pos[i]) }
-    const s = hi.map((v, k) => Math.round((v - lo[k]) / w.unit * 100)); $('modelSize').textContent = `${m.guess.length} points, ${m.quads.length} squares. About ${s[0]} × ${s[2]} cm and ${s[1]} cm tall.`; $('modelUndo').disabled = !undo.length; dirty = true; return [lo, hi]
+    const s = hi.map((v, k) => Math.round((v - lo[k]) / (ruler || unit()) * 100)); $('modelSize').textContent = `${m.guess.length} points, ${m.quads.length} squares. About ${s[0]} × ${s[2]} cm and ${s[1]} cm tall.`; if (document.activeElement !== $('modelHeight')) $('modelHeight').value = s[1]; $('modelUndo').disabled = !undo.length; dirty = true; return [lo, hi]
   }
   function make(again) {
     if (again) for (let R = +$('modelReach').value; ; R *= 1.4) {          // look further out while the object still runs past the edge
-      raw = gather(w.chunks, at, R * w.unit); const c = isolate(raw, at, R * w.unit); cut = c; if (again === 'auto') $('modelReach').value = R
+      raw = own ? within(own, at, R * unit()) : gather(w.chunks, at, R * unit()); const c = isolate(raw, at, R * unit(), !!own); cut = c; if (again === 'auto') $('modelReach').value = R
       if (again !== 'auto' || c.far < .12 || R > 1.6) break
     }
     if (cut.points.length < 9 * 200) return false
-    m = squares(cut.points, +$('modelGrid').value, $('modelBox').checked, cut.planes); undo = []; chosen = hover = -1; if (m.quads.length < 6) return false
+    m = squares(cut.points, +$('modelGrid').value, $('modelBox').checked, cut.planes, air); undo = []; chosen = hover = -1; if (m.quads.length < 6) return false
     const [lo, hi] = show(true); if (again) { view.c.set(...lo.map((v, k) => (v + hi[k]) / 2)); view.dist = Math.hypot(...hi.map((v, k) => v - lo[k])) * 1.75 } return true
   }
   const screen = i => { const b = pane.getBoundingClientRect(); P.fromArray(m.pos, i * 3).project(cam); return [(P.x + 1) / 2 * b.width, (1 - P.y) / 2 * b.height, P.z] }
@@ -207,23 +215,17 @@ export function modeler(w) {
     $('modelUndo').onclick = () => { if (undo.length) { m.pos.set(undo.pop()); show() } }
     const redo = again => () => { if (undo.length && !confirm('This rebuilds the model from the scan and drops the points you moved.')) return; if (!make(again)) w.toast('There is too little of it in the scan for that setting.') }
     $('modelReach').onchange = redo(true); $('modelGrid').onchange = redo(false); $('modelBox').onchange = redo(false); $('modelColour').onchange = () => show(true); $('modelSpread').oninput = e => { spread = +e.target.value }
-    $('modelObj').onclick = () => w.save(new Blob([obj()]), 'wake-model.obj'); $('modelStl').onclick = () => w.save(new Blob([stl()]), 'wake-model.stl'); $('modelDone').onclick = () => $('modeler').close()
-  }
-  const ground = () => { let y = 1e9; for (let i = 1; i < m.pos.length; i += 3) y = Math.min(y, m.pos[i]); return y }
-  function obj() {                                                       // metres, real squares, a colour on every point
-    const y0 = ground(), out = ['# Wake model, metres (estimated)', 'o model']; m.guess.forEach((_, i) => { const p = [m.pos[i * 3] - view.c.x, m.pos[i * 3 + 1] - y0, m.pos[i * 3 + 2] - view.c.z].map(v => (v / w.unit).toFixed(5)), c = [0, 1, 2].map(k => (m.tint[i * 3 + k] / 255).toFixed(4)); out.push(`v ${p.join(' ')} ${c.join(' ')}`) }); for (const q of m.quads) out.push('f ' + q.map(i => i + 1).join(' ')); return out.join('\n') + '\n'
-  }
-  function stl() {                                                       // millimetres, z up, as 3D printers expect
-    const n = m.quads.length * 2, d = new DataView(new ArrayBuffer(84 + n * 50)), y0 = ground(), k = 1000 / w.unit, p = i => V((m.pos[i * 3] - view.c.x) * k, -(m.pos[i * 3 + 2] - view.c.z) * k, (m.pos[i * 3 + 1] - y0) * k); d.setUint32(80, n, true); let o = 84
-    for (const [a, b, c, e] of m.quads) for (const t of [[a, b, c], [a, c, e]]) { const [x, y, z] = t.map(p), nn = y.clone().sub(x).cross(z.clone().sub(x)).normalize(); for (const v of [nn, x, y, z]) for (const f of [v.x, v.y, v.z]) { d.setFloat32(o, f, true); o += 4 } o += 2 } return d.buffer
+    $('modelType').replaceChildren(...Object.entries(FORMATS).map(([k, [name, use]]) => new Option(`${name}: ${use}`, k)))
+    $('modelSave').onclick = () => { const k = $('modelType').value; w.save(write(k, m, ruler || unit(), view.c.toArray()), `wake-model.${k}`) }; $('modelHeight').onchange = e => { const cm = +e.target.value; let lo = 1e9, hi = -1e9; for (let i = 1; i < m.pos.length; i += 3) { lo = Math.min(lo, m.pos[i]); hi = Math.max(hi, m.pos[i]) } ruler = cm > 0 ? (hi - lo) / cm * 100 : null; show() }
+    $('modelDone').onclick = () => $('modeler').close()
   }
   return {
     /** Build a model of whatever is at this spot in the world. */
-    open(where) {
-      at = where.clone(); if (!gl) setup(); spread = +$('modelSpread').value; $('modelReach').value = .7; $('modelBox').checked = false
+    open(where, reach = .7, points = null, scale = null, empty = null) {
+      own = points; air = empty; metre = scale; ruler = null; at = where.clone(); if (points) $('modelGrid').value = 22; if (!gl) setup(); spread = +$('modelSpread').value; $('modelReach').value = reach; $('modelBox').checked = false
       if (!make('auto')) return w.toast('There isn’t enough of that in the scan yet. Film it from closer, then try again.'), false
       if (!$('modeler').open) $('modeler').showModal(); dirty = true; pane.focus({ preventScroll: true }); if (!live) { live = true; requestAnimationFrame(draw) } return true
     },
-    get m() { return m }, get cut() { return cut }, get raw() { return raw }, view, obj, stl, screen, get undo() { return undo.length }
+    get m() { return m }, get cut() { return cut }, get raw() { return raw }, view, screen, get undo() { return undo.length }
   }
 }

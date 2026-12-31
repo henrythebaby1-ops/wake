@@ -130,6 +130,7 @@ $('tips').onclick = () => { tips = !tips; try { localStorage.tips = tips ? 'on' 
 function show() {
   $('pace').hidden = $('ring').hidden = !coach || !on || !!nap; if (!coach) return
   $('pace').querySelector('b').style.left = Math.min(98, coach.pace * 78) + '%'; $('pace').setAttribute('aria-label', 'Pace: ' + (coach.pace > 1 ? 'too fast' : coach.pace < .15 ? 'standing still' : 'good'))
+  if (coach.coma) return orbit(coach.coma)
   $('ring').hidden ||= !coach.ring; if (!coach.ring) return
   if (coach.map) { const m = chart = coach.map, im = new Image(); im.onload = () => { m.im = im }; im.src = 'data:image/png;base64,' + m.png }
   const c = $('ring').firstElementChild, big = $('ring').classList.contains('big'), px = Math.round(c.clientWidth * Math.min(devicePixelRatio, 3)), g = c.getContext('2d'), n = coach.ring.length, step = 2 * Math.PI / n; if (!px) return; if (c.width !== px) c.width = c.height = px
@@ -146,6 +147,15 @@ function show() {
   const got = Math.round(100 * [...coach.ring].filter(x => x === '1').length / n), open = m?.gaps.length || 0, text = big ? `Blue is your walk. Orange is still missing.` : open ? open === 1 ? '1 gap near you' : `${open} gaps near you` : 'No gaps near you'
   if ($('ring').lastElementChild.textContent !== text) $('ring').lastElementChild.textContent = text; $('ring').setAttribute('aria-label', `Map of your scan. ${got} percent of the directions around you are filmed, ${open} gaps near you. ${big ? 'Shrink' : 'Enlarge'}`)
 }
+// Coma: the object in the middle, a slice for every side, and a dot where you stand
+function orbit(o) {
+  $('ring').hidden = !on || !!nap; const c = $('ring').firstElementChild, px = Math.round(c.clientWidth * Math.min(devicePixelRatio, 3)), g = c.getContext('2d'), n = o.sides.length, step = 2 * Math.PI / n; if (!px) return; if (c.width !== px) c.width = c.height = px
+  const h = px / 2, a0 = o.here == null ? 0 : Math.PI / 2 - o.here * step; g.clearRect(0, 0, px, px); g.save(); g.translate(h, h); g.beginPath(); g.arc(0, 0, h * .96, 0, 7); g.fillStyle = '#0f1112d9'; g.fill()
+  for (let i = 0; i < n; i++) { const got = o.sides[i] === '1'; g.beginPath(); g.arc(0, 0, h * .72, a0 + i * step + .05, a0 + (i + 1) * step - .05); g.strokeStyle = got ? '#2fc272' : '#ffb02e'; g.lineWidth = h * (got ? .3 : .12); g.stroke() }
+  g.fillStyle = o.top ? '#2fc272' : '#fff'; const s = h * .24; g.beginPath(); g.roundRect(-s, -s, s * 2, s * 2, s * .3); g.fill()
+  if (o.here != null) { g.beginPath(); g.arc(0, h * .72, h * .13, 0, 7); g.fillStyle = '#4c7bff'; g.fill(); g.lineWidth = h * .05; g.strokeStyle = '#fff'; g.stroke() } g.restore()
+  const text = o.done ? 'Every side filmed' : `${o.got} of ${n} sides`; if ($('ring').lastElementChild.textContent !== text) $('ring').lastElementChild.textContent = text; $('ring').setAttribute('aria-label', `Object scan. ${text}.${o.top ? ' Filmed from above.' : ''}`)
+}
 let chart = null, drawn = null
 $('ring').onclick = () => { $('ring').classList.toggle('big'); show() }
 // at the end: what is still open
@@ -157,10 +167,10 @@ function summary() {
   if (rows.length) u.append(Object.assign(document.createElement('li'), { textContent: 'Start again and walk past them to fill them in.' })); box.hidden = false
 }
 function tell(d, ms) {
-  state = d.state; guide = d.guide || null; coach = tips && !film && !['loading', 'busy'].includes(d.state) ? d.coach || null : null; show()
+  state = d.state; guide = d.guide || null; coach = (tips || d.coach?.coma) && !film && !['loading', 'busy'].includes(d.state) ? d.coach || null : null; show()
   failed = 0; lag += (ms - lag) * .1; quality = lag > 140 ? .55 : lag > 80 ? .7 : .82
   if (guide && d.state !== 'lost') { say('on', guide.text); document.body.classList.add('guided') } else if (d.state === 'loading') say('wait', 'Connected. Your computer is getting ready'); else if (d.state === 'lost' && (!coach || coach.kind === 'lost')) { say('bad', 'Stop. Point back'); document.body.classList.add('warn') } else if (coach) {
-    const loud = ['fast', 'dark'].includes(coach.kind), look = ['gap', 'side', 'down', 'blind', 'spots'].includes(coach.kind); say(loud ? 'bad' : 'on', coach.text); document.body.classList.toggle('warn', loud); document.body.classList.toggle('gap', look)
+    const loud = ['fast', 'dark'].includes(coach.kind), look = ['gap', 'side', 'down', 'blind', 'spots', 'aim', 'near', 'top'].includes(coach.kind); say(loud ? 'bad' : 'on', coach.text); document.body.classList.toggle('warn', loud); document.body.classList.toggle('gap', look)
     if (loud && performance.now() - rung > 2500) { rung = performance.now(); navigator.vibrate?.(80) }
   }
   else say('on', d.keyframes < 3 ? 'Move to build the world' : 'Building your world')

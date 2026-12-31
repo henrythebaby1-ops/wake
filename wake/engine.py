@@ -168,7 +168,7 @@ class Engine:
             self.phi, self.turns, self.device, self.track, self.latest, self.request = None, [], None, None, None, False
             self.state, self.lost, self.path = "waiting", 0, []
             self.recent = deque(maxlen=110); self.tried = set()     # the last few seconds of video, to catch up from
-            self.loops, self.last_loop, self.spin, self.misses, self.sharp, self.points = 0, -99, 0, 0, 0., 0; self.recall = None; self.finished, self.done_at, self.asked = None, 0, False; self.best, self.fine = False, {}
+            self.loops, self.last_loop, self.spin, self.misses, self.sharp, self.points = 0, -99, 0, 0, 0., 0; self.recall = None; self.finished, self.done_at, self.asked, self.wanted = None, 0, False, False; self.best, self.fine = False, {}
         self.coach.clear(); self.emit("reset", {})
 
     def set_model(self, key):
@@ -190,7 +190,7 @@ class Engine:
                     model_ms=round(float(np.median(self.times))) if self.times else None,
                     track_ms=round(float(np.median(self.ttimes)), 1) if self.ttimes else None,
                     fps=round(sum(now - t < 2 for t in list(self.arrive)) / 2, 1),
-                    keyframes=len(self.kfs), points=int(self.points), loops=self.loops,
+                    keyframes=len(self.kfs), points=int(self.points), loops=self.loops, coma=self.coach.thing(),
                     gpu_gb=round((mx.get_active_memory() + mx.get_cache_memory()) / 1e9, 2),
                     ram_gb=round(self.proc.memory_info().rss / 1e9, 2),
                     free_gb=round(psutil.virtual_memory().available / 1e9, 1))
@@ -635,7 +635,7 @@ class Engine:
     def due(self):
         """Time to fuse everything into one surface: asked for, or the phone has stopped and there is something new."""
         idle = self.arrive and time.time() - self.arrive[-1] > 3
-        return len(self.kfs) >= 2 and (self.asked or (idle and len(self.kfs) - self.done_at >= min(3, len(self.kfs))))
+        return len(self.kfs) >= 2 and (self.asked or self.wanted or (idle and len(self.kfs) - self.done_at >= min(3, len(self.kfs))))
 
     doing, detail = None, 2.4
 
@@ -665,8 +665,10 @@ class Engine:
     def finishing(self, detail=None, most=45000):
         detail = detail or self.detail
         with self.lock: kfs, epoch, best = [copy.copy(k) for k in self.kfs], self.epoch, self.best
-        self.done_at, self.asked, self.doing = len(kfs), False, None
-        if best:
+        want, self.wanted = self.wanted, False
+        if want: self.doing = "object"
+        else: self.done_at, self.asked, self.doing = len(kfs), False, None
+        if best and not want:
             try: yield from self._measure(kfs, epoch)
             except Exception:
                 if epoch == self.epoch: self.best = False
@@ -690,6 +692,25 @@ class Engine:
                 for i, k in enumerate(kfs): k.M, k._w = M[i], None
                 self.path = [k.M[:3, 3].tolist() for k in self.kfs]; poses = [(k.id, k.M.copy()) for k in self.kfs]
             self.emit("poses", dict(poses=poses, path=list(self.path), loop=None))
+        if want:
+            o = self.coach.thing(); pts, air = np.zeros((0, 9), np.float32), np.zeros((0, 3), np.float32)
+            try:
+                if o and "p" in o:
+                    steps = fuse.solid(kfs, np.array(o["p"], np.float32), 2.6 * o["r"])
+                    while True: yield .3 + .7 * next(steps)
+            except StopIteration as e: pts, air = e.value
+            finally: self.doing = None
+            if len(pts):                                            # leave the floor or table it stands on behind: the level surface that runs on past it
+                r = o["r"]; q = pts[:, [0, 2]] - np.array(o["p"])[[0, 2]]; out = np.hypot(*q.T); m = (pts[:, 4] > .85) & (out > 1.15 * r) & (out < 1.8 * r) & (pts[:, 1] < o["p"][1] + .2 * r); y, x = pts[m, 1], np.c_[q[m], np.ones(m.sum())]
+                if len(y) > 300:
+                    n, edge = np.histogram(y, 40); n = np.convolve(n, [1, 1, 1], "same"); i = int(n.argmax()); f = np.array([0, 0, (edge[i] + edge[i + 1]) / 2]); near = abs(y - f[2]) < .25 * r
+                    for _ in range(4):                              # its slope too, since a mapped floor is never quite level
+                        if near.sum() < 200: break
+                        f = np.linalg.lstsq(x[near], y[near], rcond=None)[0]; near = abs(y - x @ f) < .1 * r
+                    if near.sum() > .4 * len(y) and np.hypot(*f[:2]) < .3:
+                        h = (pts[:, 1] - np.c_[q, np.ones(len(q))] @ f) / r; pts = pts[(h > .06) & ~((h < .25) & (pts[:, 4] > .6) & (out > .5 * r))]
+            if epoch == self.epoch: self.emit("object", dict(points=pts, air=air, p=o.get("p") if o else None, r=o.get("r") if o else None, metre=self.coach.metre))
+            return
         steps = fuse.finish(kfs, detail=detail, most=most)
         try:
             while True: yield .3 + .7 * next(steps)

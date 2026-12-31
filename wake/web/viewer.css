@@ -58,7 +58,7 @@ dialog h2{font-size:25px;line-height:1.15;letter-spacing:-.02em;margin-bottom:12
 .sheet{overflow:hidden}#plan{width:100%;height:100%;display:block;cursor:crosshair}
 .side{padding:24px;display:flex;flex-direction:column;border-left:1px solid var(--line);overflow:auto}.side>p{color:var(--soft)}
 #spot{margin-top:4px}#spot label{display:block;font-weight:500;margin-bottom:6px}
-input[type=text]{font:inherit;width:100%;min-height:44px;border-radius:8px;border:1px solid light-dark(#00000059,#ffffff59);background:transparent;color:inherit;padding:0 12px}
+input[type=text],input[type=number]{font:inherit;width:100%;min-height:44px;border-radius:8px;border:1px solid light-dark(#00000059,#ffffff59);background:transparent;color:inherit;padding:0 12px}
 .main{background:var(--go)!important;border-color:var(--edge-go);color:var(--on-go)}
 #places{list-style:none;padding:0;margin:18px 0;flex:1}#places li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}#places span{overflow:hidden;text-overflow:ellipsis}#places button{background:var(--press)}
 dialog a,#panel a{color:inherit}
@@ -120,3 +120,5 @@ button{background:linear-gradient(light-dark(#fff,#111827),light-dark(#f3f4f6,#0
 #empty{position:fixed;left:50%;top:46%;transform:translate(-50%,-50%);text-align:center;width:min(420px,calc(100% - 40px))}#empty h2{font-size:26px;letter-spacing:-.015em;margin-bottom:6px}#empty p{color:var(--soft);font-size:17px}#empty div{display:flex;gap:8px;justify-content:center;margin-top:18px}
 @media(max-width:860px){#tools{right:12px;left:12px;width:auto;bottom:150px}}
 @media(max-width:560px){#tools{bottom:204px;max-height:calc(100% - 290px)}}
+#coma{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:4;display:flex;gap:18px;align-items:center;padding:16px 20px;width:max-content;max-width:calc(100vw - 32px);background:light-dark(#fff,#111827);border:1px solid light-dark(#e5e7eb,#374151);border-radius:14px}#coma[hidden]{display:none}
+#coma p{margin:4px 0 12px;color:var(--soft)}#coma div div{display:flex;gap:8px}#comaRing{width:92px;height:92px;flex:none}#comaRing path{fill:none;stroke:#d99a1f;stroke-width:5}#comaRing path.got{stroke:#2fa866;stroke-width:12}#comaRing rect{fill:light-dark(#9ca3af,#6b7280)}#comaRing rect.got{fill:#2fa866}#comaRing circle{fill:var(--blue);stroke:#fff;stroke-width:2}
