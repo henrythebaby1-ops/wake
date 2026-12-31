@@ -1,6 +1,6 @@
 """Convert DuneMASt3R small to ONNX graphs that run in a browser on WebGPU.
 
-    uv run --with onnx --with safetensors --with numpy tools/export_web_model.py out_dir [bits]
+    uv run --no-project --with onnx --with safetensors --with numpy tools/export_web_model.py out_dir [bits] [small|base] [tuning.safetensors]
 
 Writes encoder and decoder graphs for both orientations plus shared weights, cut into parts
 small enough for static hosting. Linear layers are stored in 4 or 8 bits (16 = no quantisation).
@@ -172,16 +172,54 @@ def decoder(g, H, W):
     return [head(ha, "mast3r.downstream_head1."), head(hb, "mast3r.downstream_head2.")]
 
 
+def mac_name(k):
+    """Where a published weight lives in the Mac version: name, half of a merged layer, order of its axes."""
+    import re
+    if k in ("norm.weight", "norm.bias"): return "enc_norm_" + k[5:], None, None
+    k = k.removeprefix("mast3r.")
+    m = re.match(r"(dec_blocks2?\.\d+)\.(.+)\.(weight|bias)$", k)
+    if m:
+        block, part, kind = m.groups()
+        if part.startswith("norm"): return f"{block}.{part}_{kind}", None, None
+        half = {"cross_attn.projk": 0, "cross_attn.projv": 1}.get(part)
+        part = {"attn.qkv": "self_attn.qkv", "attn.proj": "self_attn.proj", "cross_attn.projq": "cross_attn.q", "cross_attn.projk": "cross_attn.kv", "cross_attn.projv": "cross_attn.kv"}.get(part, part)
+        return f"{block}.{part}.{kind}", half, None
+    m = re.match(r"downstream_head(\d)\.dpt\.(.+)\.(weight|bias)$", k)
+    if m:
+        head, part, kind = m.groups(); up = part in ("act_postprocess.0.1", "act_postprocess.1.1")
+        part = {"act_postprocess.0.1": "act_postprocess_0_up", "act_postprocess.1.1": "act_postprocess_1_up", "act_postprocess.3.1": "act_postprocess_3_down", "head.0": "head_conv1", "head.2": "head_conv2", "head.4": "head_conv3"}.get(part, part)
+        part = re.sub(r"^act_postprocess\.(\d)\.0$", r"act_postprocess_\1_conv", part).removeprefix("scratch.")
+        return f"head{head}.{part}.{kind}", None, (3, 0, 1, 2) if up and kind == "weight" else (0, 3, 1, 2)
+    return re.sub(r"^dec_norm\.", "dec_norm_", k), None, None
+
+
+def tuned(get, path):
+    """The published weights with a fine-tuning from wake/model.py's `tune` on top."""
+    f = safe_open(str(path), "numpy"); have = set(f.keys()); used = set()
+
+    def read(k):
+        w = get(k); name, half, axes = mac_name(k)
+        if name not in have and name + ":a" not in have: return w
+        used.add(name); low = name not in have
+        d = f.get_tensor(name + ":a").astype(np.float32) @ f.get_tensor(name + ":b").astype(np.float32) if low else f.get_tensor(name).astype(np.float32)
+        if half is not None: d = np.split(d, 2)[half]
+        if axes and d.ndim == 4: d = d.transpose(axes)
+        assert d.shape == w.shape, (k, d.shape, w.shape)
+        return (w.astype(np.float32) + d if low else d).astype(w.dtype)
+    read.used, read.have = used, {k.split(":")[0] for k in have}
+    return read
+
+
 def main():
     out, bits = Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 4; size = sys.argv[3] if len(sys.argv) > 3 else "small"
     out.mkdir(parents=True, exist_ok=True); store = Store()
     files = [safe_open(str(CACHE / p), "numpy") for p in PAIRS[size]]
-    where = {k: f for f in files for k in f.keys()}; E = where["encoder.cls_token"].get_tensor("encoder.cls_token").shape[-1]
+    where = {k: f for f in files for k in f.keys()}; get = tuned(lambda k: where[k].get_tensor(k), sys.argv[4]) if len(sys.argv) > 4 else (lambda k: where[k].get_tensor(k)); E = where["encoder.cls_token"].get_tensor("encoder.cls_token").shape[-1]
     for H, W, tag in ((24, 18, "portrait"), (18, 24, "landscape")):
         for name, build, ins, outs in (
                 ("encoder", encoder, [("image", (1, 3, 14 * H, 14 * W))], [("feat", (1, H * W, E))]),
                 ("decoder", decoder, [("a", (1, H * W, E)), ("b", (1, H * W, E))], [("pa", (1, 4, 14 * H, 14 * W)), ("pb", (1, 4, 14 * H, 14 * W))])):
-            g = Graph(store, lambda k: where[k].get_tensor(k), bits); res = build(g, H, W)
+            g = Graph(store, get, bits); res = build(g, H, W)
             for r, (o, _) in zip(res, outs): g.nodes.append(oh.make_node("Identity", [r], [o]))
             info = [[oh.make_tensor_value_info(n, TP.FLOAT, s) for n, s in v] for v in (ins, outs)]
             m = oh.make_model(oh.make_graph(g.nodes, name, *info, g.init), opset_imports=[oh.make_opsetid("", 20), oh.make_opsetid("com.microsoft", 1)], ir_version=9)

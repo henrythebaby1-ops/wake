@@ -7,7 +7,7 @@ name = "wake-view"
 version = "0.6.0"
 description = "Turn your phone's camera into a live 3D world on your Mac"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
   "mlx>=0.33",
   "mlx-mast3r @ git+https://github.com/Aedelon/mlx-mast3r@7951811a9a43f63fe26e095726f063de7c23fe63",
@@ -22,4 +22,4 @@ wake = "wake.server:main"
 packages = ["wake"]
 
 [tool.setuptools.package-data]
-wake = ["words.npz", "names.npz", "polish.npy", "web/*", "web/py/*", "web/vendor/*", "web/icons/*"]
+wake = ["words.npz", "names.npz", "polish.npy", "web/*", "web/py/*", "web/vendor/*", "web/vendor/fonts/*", "web/icons/*"]

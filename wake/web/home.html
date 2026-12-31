@@ -32,7 +32,7 @@ h1{font-size:clamp(38px,4.6vw,58px);line-height:1.04;letter-spacing:-.022em;font
 .ticket{display:flex;height:290px;filter:drop-shadow(0 18px 30px #0003);user-select:none;-webkit-user-select:none}
 .part{position:relative;color:#111827;background:#ffd21e}
 .body{flex:1;padding:26px 28px;display:flex;flex-direction:column;border-radius:14px 0 0 14px;overflow:hidden}.torn .body{clip-path:polygon(0 0,calc(100% - 7px) 0,var(--right),calc(100% - 7px) 100%,0 100%)}
-.body svg{position:absolute;right:-34px;bottom:-60px;width:300px;opacity:.5}
+.body>:not(svg){position:relative;z-index:1}.body svg{position:absolute;right:-34px;bottom:-60px;width:300px;opacity:.5}
 .body strong{font-size:46px;line-height:1;letter-spacing:-.045em;font-weight:650}.body span{font-size:16px}.body em{font-style:normal;margin-top:auto;font-size:16px;max-width:22ch}
 .stub{flex:0 0 132px;margin-left:-8px;border-radius:0 14px 14px 0;cursor:grab;touch-action:none;transform-origin:0 100%;display:flex;align-items:center;justify-content:center}.torn .stub{clip-path:polygon(7px 0,100% 0,100% 100%,7px 100%,var(--left))}
 .stub:active{cursor:grabbing}.stub div{writing-mode:vertical-rl;text-align:center;line-height:1.15;font-size:17px}.stub b{font-size:34px;letter-spacing:-.02em}
