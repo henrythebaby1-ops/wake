@@ -144,7 +144,7 @@ export function modeler(w) {
     gl = new T.WebGLRenderer({ canvas: pane, antialias: true, alpha: true }); gl.outputColorSpace = T.LinearSRGBColorSpace; scene = new T.Scene(); cam = new T.PerspectiveCamera(40, 1, .01, 100)
     const sun = new T.DirectionalLight('#fff', 1.7); sun.position.set(.5, 1, .8); cam.add(sun); sun.target.position.set(0, 0, -1); cam.add(sun.target); scene.add(cam, new T.HemisphereLight('#fff', '#8a93a0', 1.9))
     const disc = document.createElement('canvas'); disc.width = disc.height = 64; const c = disc.getContext('2d'); c.beginPath(); c.arc(32, 32, 28, 0, 7); c.fillStyle = '#fff'; c.fill(); const round = new T.CanvasTexture(disc)
-    mesh = new T.Mesh(new T.BufferGeometry(), new T.MeshLambertMaterial({ vertexColors: true, flatShading: true, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 })); wires = new T.LineSegments(new T.BufferGeometry(), new T.LineBasicMaterial({ color: '#4c7bff' }))
+    mesh = new T.Mesh(new T.BufferGeometry(), new T.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 })); wires = new T.LineSegments(new T.BufferGeometry(), new T.LineBasicMaterial({ color: '#4c7bff' }))
     dots = new T.Points(new T.BufferGeometry(), new T.PointsMaterial({ size: 8, sizeAttenuation: false, vertexColors: true, map: round, alphaTest: .5 })); ring = new T.Points(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute([0, 0, 0], 3)), new T.PointsMaterial({ size: 17, sizeAttenuation: false, color: '#ff6047', map: round, alphaTest: .5, depthTest: false })); ring.renderOrder = 3
     for (const o of [wires, dots]) o.material.onBeforeCompile = p => { p.vertexShader = p.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position.z-=.0035*gl_Position.w;') }          // drawn just in front of the surface they lie on
     for (const o of [mesh, wires, dots, ring]) { o.frustumCulled = false; scene.add(o) }
@@ -154,7 +154,7 @@ export function modeler(w) {
     live = $('modeler').open; if (!live) return; requestAnimationFrame(draw); if (!dirty) return; dirty = false
     const b = pane.getBoundingClientRect(), k = Math.min(devicePixelRatio, 2); if (pane.width !== Math.round(b.width * k) || pane.height !== Math.round(b.height * k)) { gl.setPixelRatio(k); gl.setSize(b.width, b.height, false); cam.aspect = b.width / b.height }
     const c = Math.cos(view.pitch); cam.position.set(Math.sin(view.yaw) * c, Math.sin(view.pitch), Math.cos(view.yaw) * c).multiplyScalar(view.dist).add(view.c); cam.lookAt(view.c); cam.near = view.dist * .02; cam.far = view.dist * 20; cam.updateProjectionMatrix(); cam.updateMatrixWorld()
-    const gap = edge / view.dist * b.height / (2 * Math.tan(cam.fov * Math.PI / 360)); dots.visible = m.guess.length < 1600; wires.material.transparent = true; wires.material.opacity = dots.visible ? 1 : .35; dots.material.size = clamp(gap * .3, 3, 9) * k; ring.material.size = 15 * k; ring.visible = chosen >= 0 || hover >= 0; const i = chosen >= 0 ? chosen : hover; if (i >= 0) ring.position.fromArray(m.pos, i * 3); gl.render(scene, cam)
+    const gap = edge / view.dist * b.height / (2 * Math.tan(cam.fov * Math.PI / 360)); const edit = $('modelEdit').checked; dots.visible = edit && m.guess.length < 1600; wires.visible = edit; wires.material.transparent = true; wires.material.opacity = dots.visible ? 1 : .35; dots.material.size = clamp(gap * .3, 3, 9) * k; ring.material.size = 15 * k; ring.visible = edit && (chosen >= 0 || hover >= 0); const i = chosen >= 0 ? chosen : hover; if (i >= 0) ring.position.fromArray(m.pos, i * 3); gl.render(scene, cam)
   }
   /** Hand the changed model to the screen. */
   function show(fresh) {
@@ -164,9 +164,9 @@ export function modeler(w) {
       const dc = new Float32Array(col.length); m.guess.forEach((g, i) => dc.set(g ? [1, .55, .05] : [.36, .56, 1], i * 3))
       for (const o of [mesh, wires, dots]) { o.geometry.dispose(); o.geometry = new T.BufferGeometry(); o.geometry.setAttribute('position', p) } mesh.geometry.setIndex(ix); wires.geometry.setIndex(ln); mesh.geometry.setAttribute('color', new T.BufferAttribute(col, 3)); dots.geometry.setAttribute('color', new T.BufferAttribute(dc, 3))
       let sum = 0; for (let i = 0; i < ln.length; i += 2) sum += P.fromArray(m.pos, ln[i] * 3).distanceTo(Q.fromArray(m.pos, ln[i + 1] * 3)); edge = sum / (ln.length / 2)
-      const g = m.guess.reduce((s, v) => s + v, 0), share = Math.round(100 * g / m.guess.length); $('modelGuess').textContent = share > 2 ? `Orange points (${share}%) are guessed, because the camera never saw that side.` : 'The camera saw every side.'
+      const g = m.guess.reduce((s, v) => s + v, 0), share = Math.round(100 * g / m.guess.length); $('modelGuess').textContent = share > 2 ? `${share}% is guessed, because the camera never saw that side. Edit points shows it in orange.` : 'The camera saw every side.'
     }
-    mesh.geometry.attributes.position.needsUpdate = true; const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < m.pos.length; i++) { const k = i % 3; lo[k] = Math.min(lo[k], m.pos[i]); hi[k] = Math.max(hi[k], m.pos[i]) }
+    mesh.geometry.attributes.position.needsUpdate = true; mesh.geometry.computeVertexNormals(); const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < m.pos.length; i++) { const k = i % 3; lo[k] = Math.min(lo[k], m.pos[i]); hi[k] = Math.max(hi[k], m.pos[i]) }
     const s = hi.map((v, k) => Math.round((v - lo[k]) / (ruler || unit()) * 100)); $('modelSize').textContent = `${m.guess.length} points, ${m.quads.length} squares. About ${s[0]} × ${s[2]} cm and ${s[1]} cm tall.`; if (document.activeElement !== $('modelHeight')) $('modelHeight').value = s[1]; $('modelUndo').disabled = !undo.length; dirty = true; return [lo, hi]
   }
   function make(again) {
@@ -179,7 +179,7 @@ export function modeler(w) {
     const [lo, hi] = show(true); if (again) { view.c.set(...lo.map((v, k) => (v + hi[k]) / 2)); view.dist = Math.hypot(...hi.map((v, k) => v - lo[k])) * 1.75 } return true
   }
   const screen = i => { const b = pane.getBoundingClientRect(); P.fromArray(m.pos, i * 3).project(cam); return [(P.x + 1) / 2 * b.width, (1 - P.y) / 2 * b.height, P.z] }
-  function pick(x, y) {                                                   // the nearest point in front, within a finger's width
+  function pick(x, y) { if (!$('modelEdit').checked) return -1                                                   // the nearest point in front, within a finger's width
     let best = -1, d = 18; const n = V(), ray = new T.Raycaster(), b = pane.getBoundingClientRect(); ray.setFromCamera(new T.Vector2(x / b.width * 2 - 1, 1 - y / b.height * 2), cam); const hit = ray.intersectObject(mesh)[0], deep = hit ? hit.distance + view.dist * .05 : 1e9
     for (let i = 0; i < m.guess.length; i++) { const [a, c] = screen(i), e = Math.hypot(a - x, c - y); if (e < d && n.fromArray(m.pos, i * 3).distanceTo(cam.position) < deep) { d = e; best = i } } return best
   }
@@ -208,13 +208,13 @@ export function modeler(w) {
     pane.addEventListener('wheel', e => { e.preventDefault(); view.dist *= Math.exp(clamp(e.deltaY, -80, 80) * .002); dirty = true }, { passive: false })
     pane.addEventListener('keydown', e => {
       const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
-      if (e.key === '.' || e.key === ',') { chosen = (chosen + (e.key === '.' ? 1 : -1) + m.guess.length) % m.guess.length; dirty = true }
+      if ((e.key === '.' || e.key === ',') && $('modelEdit').checked) { chosen = (chosen + (e.key === '.' ? 1 : -1) + m.guess.length) % m.guess.length; dirty = true }
       else if (step) { e.preventDefault(); if (chosen < 0) { view.yaw += step[0] * .12; view.pitch = clamp(view.pitch + step[1] * .12, -1.5, 1.5); dirty = true } else { if (!e.repeat) keep(); const r = V().setFromMatrixColumn(cam.matrixWorld, 0), u = V().setFromMatrixColumn(cam.matrixWorld, 1), s = view.dist * .006; move(follow(chosen), m.pos.slice(), r.multiplyScalar(step[0] * s).addScaledVector(u, step[1] * s)) } }
     })
     $('modeler').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('modelUndo').click() } }); addEventListener('resize', () => { dirty = true })
     $('modelUndo').onclick = () => { if (undo.length) { m.pos.set(undo.pop()); show() } }
     const redo = again => () => { if (undo.length && !confirm('This rebuilds the model from the scan and drops the points you moved.')) return; if (!make(again)) w.toast('There is too little of it in the scan for that setting.') }
-    $('modelReach').onchange = redo(true); $('modelGrid').onchange = redo(false); $('modelBox').onchange = redo(false); $('modelColour').onchange = () => show(true); $('modelSpread').oninput = e => { spread = +e.target.value }
+    $('modelReach').onchange = redo(true); $('modelGrid').onchange = redo(false); $('modelBox').onchange = redo(false); $('modelColour').onchange = () => show(true); $('modelEdit').onchange = () => { chosen = hover = -1; $('modelSpread').closest('label').hidden = !$('modelEdit').checked; dirty = true }; $('modelSpread').oninput = e => { spread = +e.target.value }
     $('modelType').replaceChildren(...Object.entries(FORMATS).map(([k, [name, use]]) => new Option(`${name}: ${use}`, k)))
     $('modelSave').onclick = () => { const k = $('modelType').value; w.save(write(k, m, ruler || unit(), view.c.toArray()), `wake-model.${k}`) }; $('modelHeight').onchange = e => { const cm = +e.target.value; let lo = 1e9, hi = -1e9; for (let i = 1; i < m.pos.length; i += 3) { lo = Math.min(lo, m.pos[i]); hi = Math.max(hi, m.pos[i]) } ruler = cm > 0 ? (hi - lo) / cm * 100 : null; show() }
     $('modelDone').onclick = () => $('modeler').close()

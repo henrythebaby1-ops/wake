@@ -9,6 +9,8 @@
 import cv2
 import numpy as np
 
+from . import weave
+
 try:
     import mlx.core as mx
     GPU = hasattr(mx, "take")
@@ -294,6 +296,13 @@ def ground(V, nv, tint, typical, step):
     return P.astype(np.float32), np.clip(o[:, 1:], 0, 255).astype(np.uint8), np.r_[np.c_[a, c_, b], np.c_[b, c_, d]].astype(np.uint32)
 
 
+def _paint(fill, views, V, nv, tint, lab, g):
+    steps = weave.paint(fill, views, V, nv, tint, lab, g.v, g.typical, 20. if GPU else 25.)
+    while True:
+        try: yield .95 + .05 * next(steps)
+        except StopIteration as e: return e.value
+
+
 def solid(kfs, p, r):
     """Coma: only what is within r of p, twice as fine. A generator; returns position, normal and
     colour of its surface, nine numbers a point, and spots of air that the camera looked straight through."""
@@ -379,4 +388,6 @@ def finish(kfs, depths=None, detail=2.4, most=45000):
         fill = (p, c, t) if fill is None else (np.r_[fill[0], p], np.r_[fill[1], c], np.r_[fill[2], t + len(fill[0])])
     for more in [ground(V, nv, tint, g.typical, g.v)]:
         if more: fill = more if fill is None else (np.r_[fill[0], more[0]], np.r_[fill[1], more[1]], np.r_[fill[2], more[2] + len(fill[0])])
-    g.fill = fill; yield 1.; return out, g
+    look = None
+    if fill is not None: look = yield from _paint(fill, views, V, nv, tint, lab2, g)
+    g.fill = fill and (*fill, look); yield 1.; return out, g

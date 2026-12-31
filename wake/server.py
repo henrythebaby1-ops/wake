@@ -32,15 +32,22 @@ WEB = Path(__file__).parent / "web"
 NOCACHE = {"Cache-Control": "no-store"}
 
 
-def slim(msg, keep=.45):
-    """A lighter copy of a message for web demos. Points are stored in random order, so the first part is an even sample."""
+def slim(msg, kept):
+    """A lighter copy of a message for web demos: one point in every two by two pixels, so what is left still joins into surface.
+    kept remembers which points of each piece stayed, because later messages count in the old order."""
     k = struct.unpack_from("<I", msg)[0]; h = json.loads(msg[4:4 + k]); at = 4 + k
+    if h["type"] == "hide" and h["id"] in kept:
+        to = kept[h["id"]][np.frombuffer(msg, np.uint32, h["n"], at)]; to = to[to >= 0].astype(np.uint32); h["n"] = len(to); return pack(h, to.tobytes())
+    if h["type"] == "veil" and h["id"] in kept:
+        to = kept[h["id"]]; bits = np.unpackbits(np.frombuffer(msg, np.uint8, offset=at), bitorder="little")[:len(to)]; out = np.packbits(bits[to >= 0], bitorder="little"); h["n"] = len(out); return pack(h, out.tobytes())
     if h["type"] != "chunk": return msg
     import cv2
     n = h["n"]; im = cv2.imdecode(np.frombuffer(msg, np.uint8, offset=at + n * 16), 1); r = min(1, 720 / max(im.shape[:2]))
     photo = cv2.imencode(".jpg", cv2.resize(im, None, fx=r, fy=r, interpolation=cv2.INTER_AREA), [1, 72])[1].tobytes(); h["photo"] = len(photo)
-    m = h["n"] = int(n * keep); h["rad"] /= keep ** .5
-    return pack(h, msg[at:at + m * 8], msg[at + n * 8:at + n * 8 + m * 4], msg[at + n * 12:at + n * 12 + m * 4], photo)
+    q = np.frombuffer(msg, np.uint16, n * 4, at).reshape(-1, 4); p = q[:, :3] / 65535 * h["size"] + h["lo"]; W, H = h["grid"]
+    xy = np.floor((p[:, :2] / np.maximum(p[:, 2:], 1e-6) * h["lens"] + .5) * [W, H] / 2 + 1e-3).astype(int); keep = np.sort(np.unique(xy[:, 1] * W + xy[:, 0], return_index=True)[1])
+    kept[h["id"]] = to = np.full(n, -1); to[keep] = np.arange(len(keep)); h["n"] = len(keep); h["rad"] *= 2
+    return pack(h, q[keep].tobytes(), np.frombuffer(msg, np.uint8, n * 4, at + n * 8).reshape(-1, 4)[keep].tobytes(), np.frombuffer(msg, np.uint8, n * 4, at + n * 12).reshape(-1, 4)[keep].tobytes(), photo)
 
 
 class Hub:
@@ -243,9 +250,10 @@ class App:
             end = time.time(); limit = end + 120                       # wait for the finished surface, and show its making in three seconds
             while self.engine.finished is None and time.time() < limit: time.sleep(.2)
             time.sleep(3); rec = self.hub.record; last = rec[-1][0]; rec = [(ts if ts <= end else end + 3 * (ts - end) / (last - end), m) for ts, m in rec]; out = Path(self.args.record)
+            kept = {}
             with open(out, "wb") as f:
                 for ts, m in rec:
-                    b = slim(m) if isinstance(m, bytes) else pack(json.loads(m)); f.write(struct.pack("<II", int((ts - rec[0][0]) * 1000 * self.args.speed), len(b))); f.write(b)
+                    b = slim(m, kept) if isinstance(m, bytes) else pack(json.loads(m)); f.write(struct.pack("<II", int((ts - rec[0][0]) * 1000 * self.args.speed), len(b))); f.write(b)
             print("Saved", out, f"{out.stat().st_size / 1e6:.1f} MB")
 
     async def run(self):
