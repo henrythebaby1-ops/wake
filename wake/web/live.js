@@ -25,7 +25,7 @@ function qr(text) {
  * on: { progress(fraction, bytes), ready(), code(code, link, picture), offline(isOff), fail(why) }
  */
 export async function live({ handle, binary, on }) {
-  const worker = new Worker(here('worker.js'), { type: 'module' }); let guide = null, ready = false, conn = null, heard = 0, state = {}, waiting = 0
+  const worker = new Worker(here('worker.js'), { type: 'module' }); let guide = null, ready = false, coma = new URLSearchParams(location.search).has('coma'), conn = null, heard = 0, state = {}, waiting = 0
   const reply = d => { if (conn?.open) conn.send(JSON.stringify(d)) }
   worker.onerror = e => on.fail(e.message || 'worker')
   worker.onmessage = ({ data: d }) => {
@@ -45,11 +45,11 @@ export async function live({ handle, binary, on }) {
     const n = new DataView(data).getUint32(0, true); if (n > 4096 || n + 4 >= data.byteLength) return
     let meta; try { meta = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, n))) } catch { return }
     if (meta.sound) { heard = performance.now(); return handle({ type: 'sound' }, data, 4 + n) }
-    if (waiting > 3) return                                         // the engine is behind; newer pictures matter more
+    if (waiting > (coma ? 12 : 3)) return                           // the engine is behind; newer pictures matter more
     heard = performance.now(); waiting++; handle({ type: 'video' }, data, 4 + n)
     const jpg = data.slice(4 + n); worker.postMessage({ type: 'frame', jpg, meta: JSON.stringify(meta) }, [jpg])
   }
-  const own = (jpg, meta) => { if (waiting > 3) return; waiting++; const h = new Uint8Array(jpg.slice(0)); handle({ type: 'video' }, h.buffer, 0); worker.postMessage({ type: 'frame', jpg, meta: JSON.stringify(meta) }, [jpg]) }
+  const own = (jpg, meta) => { if (waiting > (coma ? 12 : 3)) return; waiting++; const h = new Uint8Array(jpg.slice(0)); handle({ type: 'video' }, h.buffer, 0); worker.postMessage({ type: 'frame', jpg, meta: JSON.stringify(meta) }, [jpg]) }
   const host = () => {
     const code = [...crypto.getRandomValues(new Uint32Array(8))].map(v => LETTERS[v % LETTERS.length]).join('')
     const link = new URL('phone.html#' + code, location.href.split(/[?#]/)[0]).href; let peer = new window.Peer('wake-' + code, { config: ICE })
@@ -66,5 +66,5 @@ export async function live({ handle, binary, on }) {
     })
   }
   host()
-  return { picture: own, send: d => { if (d.do === 'guide') guide = d.guide; else worker.postMessage({ type: 'command', ...d }) } }
+  return { picture: own, send: d => { if (d.do === 'coma') coma = d.on; if (d.do === 'guide') guide = d.guide; else worker.postMessage({ type: 'command', ...d }) } }
 }

@@ -139,9 +139,10 @@ def exp7(x):
     M = np.eye(4); M[:3, :3] = np.exp(x[6]) * cv2.Rodrigues(x[3:6].astype(np.float64))[0]; M[:3, 3] = x[:3]; return M
 
 
-def align(kfs, rounds=12):
+def align(kfs, rounds=12, lens=False):
     """Move all keyframes together so that every feature lands where the other views saw it (as in MASt3R-SLAM's global
-    optimisation: reprojection and depth, over neighbours and revisited places). A generator; returns the new matrices."""
+    optimisation: reprojection and depth, over neighbours and revisited places). A generator; returns the new matrices.
+    lens: also solve for the focal length all views share, which a walk around an object pins down; align.lens is the factor."""
     sift = cv2.SIFT_create(1400, contrastThreshold=.02); n = len(kfs); feats = []
     for i, k in enumerate(kfs):
         g = cv2.cvtColor(cv2.resize(cv2.imdecode(np.asarray(k.jpg), 1), k.wh, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY); kp, d = sift.detectAndCompute(g, None); h, w = k.pts.shape[:2]
@@ -149,7 +150,12 @@ def align(kfs, rounds=12):
         p = np.array([q.pt for q in kp], np.float32); ix = np.clip(((p + .5) * [w / k.wh[0], h / k.wh[1]]).astype(int), 0, [w - 1, h - 1]); ok = k.ok[ix[:, 1], ix[:, 0]] if k.ok.shape == (h, w) else np.ones(len(p), bool)
         d = d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-6); feats.append((p[ok], np.sqrt(np.abs(d[ok]) / np.maximum(np.abs(d[ok]).sum(1, keepdims=True), 1e-6)).astype(np.float32), k.pts[ix[ok, 1], ix[ok, 0]].astype(np.float64)))
         if i % 8 == 0: yield .3 * i / n
-    M = [k.M.astype(np.float64).copy() for k in kfs]; c = np.array([m[:3, 3] for m in M]); look = np.array([m[:3, 2] / np.linalg.norm(m[:3, 2]) for m in M]); reach = np.array([np.median(k.pts[..., 2]) * np.cbrt(np.linalg.det(k.M[:3, :3])) for k in kfs])
+    M = [k.M.astype(np.float64).copy() for k in kfs]; return (yield from _settle(kfs, feats, M, rounds, lens))
+
+
+def _settle(kfs, feats, M, rounds, lens):
+    """One round of matching and moving, for align."""
+    n = len(kfs); c = np.array([m[:3, 3] for m in M]); look = np.array([m[:3, 2] / np.linalg.norm(m[:3, 2]) for m in M]); reach = np.array([np.median(k.pts[..., 2]) * np.cbrt(np.linalg.det(m[:3, :3])) for k, m in zip(kfs, M)])
     pairs = {(i, j) for i in range(n) for j in (i + 1, i + 2, i + 3, i + 5) if j < n}
     for i in range(n):                                              # places seen again
         d = np.linalg.norm(c - c[i], axis=1) + reach[i] * .8 * (1 - look @ look[i]); d[max(0, i - 5):i + 6] = 1e9
@@ -169,9 +175,10 @@ def align(kfs, rounds=12):
         e = inl.ravel()[:160]; links += [(i, j, xi[i_[e]], pj[j_[e]], xj[j_[e], 2]), (j, i, xj[j_[e]], pi[i_[e]], xi[i_[e], 2])]
     if len(links) < n: return None
     I = np.concatenate([np.full(len(l[2]), l[0]) for l in links]); J = np.concatenate([np.full(len(l[2]), l[1]) for l in links]); X = np.concatenate([l[2] for l in links]); px = np.concatenate([l[3] for l in links]).astype(np.float64); zz = np.concatenate([l[4] for l in links])
-    L = np.concatenate([np.full(len(l[2]), t) for t, l in enumerate(links)]); li, lj = np.array([l[0] for l in links]), np.array([l[1] for l in links]); foc = np.array([k.f for k in kfs])[J]; mid = np.array([k.wh for k in kfs])[J] / 2; M = np.stack(M); size = float(np.median(reach)); first = None
+    L = np.concatenate([np.full(len(l[2]), t) for t, l in enumerate(links)]); li, lj = np.array([l[0] for l in links]), np.array([l[1] for l in links]); foc = np.array([k.f for k in kfs])[J]; mid = np.array([k.wh for k in kfs])[J] / 2; M = np.stack(M); size = float(np.median(reach)); first = None; bend = 0.; X0, foc0 = X, foc; align.lens = 1.
     for it in range(rounds):
         yield .8 + .2 * it / rounds
+        if lens: X = X0 * [np.exp(-bend), np.exp(-bend), 1]; foc = foc0 * np.exp(bend)
         P = np.einsum("nab,nb->na", M[I][:, :3, :3], X) + M[I][:, :3, 3]; inv = np.linalg.inv(M); A = inv[J][:, :3, :3]; q = np.einsum("nab,nb->na", A, P) + inv[J][:, :3, 3]; z = np.maximum(q[:, 2], 1e-3)
         e = np.stack([(q[:, 0] / z * foc + mid[:, 0] - px[:, 0]) / 1.5, (q[:, 1] / z * foc + mid[:, 1] - px[:, 1]) / 1.5, np.log(z / np.maximum(zz, 1e-3)) / .04], 1); w = 1 / (1 + (e ** 2).sum(1) / 9); w[q[:, 2] < 1e-2] = 0; cost = np.log1p((e ** 2).sum(1) / 9).mean(); first = first or cost
         D = np.zeros((len(X), 3, 3)); D[:, 0, 0] = D[:, 1, 1] = foc / z / 1.5; D[:, 0, 2] = -q[:, 0] / z ** 2 * foc / 1.5; D[:, 1, 2] = -q[:, 1] / z ** 2 * foc / 1.5; D[:, 2, 2] = 1 / z / .04; D = D @ A
@@ -179,9 +186,14 @@ def align(kfs, rounds=12):
         B = np.stack([np.bincount(L, (Jw[:, :, a] * Jc[:, :, b]).sum(1), len(links)) for a in range(7) for b in range(7)], 1).reshape(-1, 7, 7); g = np.stack([np.bincount(L, (Jw[:, :, a] * e).sum(1), len(links)) for a in range(7)], 1)
         H = np.zeros((n, 7, n, 7)); r = np.zeros((n, 7)); np.add.at(H, (li, slice(None), li), B); np.add.at(H, (lj, slice(None), lj), B); np.add.at(H, (li, slice(None), lj), -B); np.add.at(H, (lj, slice(None), li), -B); np.add.at(r, li, g); np.add.at(r, lj, -g)
         H = H.reshape(7 * n, 7 * n); H[np.arange(7 * n), np.arange(7 * n)] += 1e-3 * np.diag(H) + 1e-6; H[np.arange(7), np.arange(7)] += 1e12
-        x = np.clip(-np.linalg.solve(H, r.ravel()).reshape(n, 7), -.3 * size, .3 * size); M = np.stack([exp7(x[i]) @ M[i] for i in range(n)])
+        if lens:                                                    # one more unknown: a longer lens narrows every view and magnifies every picture
+            jl = np.einsum("nab,nb->na", D @ M[I][:, :3, :3], X * [-1, -1, 0]); jl[:, 0] += q[:, 0] / z * foc / 1.5; jl[:, 1] += q[:, 1] / z * foc / 1.5; jw = jl * w[:, None]
+            c_ = np.stack([np.bincount(L, (Jc[:, :, a] * jw).sum(1), len(links)) for a in range(7)], 1); C = np.zeros((n, 7)); np.add.at(C, li, c_); np.add.at(C, lj, -c_); C[0] = 0; hl = (jw * jl).sum()
+            u = np.linalg.solve(H, np.c_[r.ravel(), C.ravel()]); d = -((jw * e).sum() - C.ravel() @ u[:, 0] + .02 * hl * bend) / (1.02 * hl - C.ravel() @ u[:, 1]); d = float(np.clip(d, -.05, .05)); d = float(np.clip(bend + d, -.15, .15)) - bend; bend += d; x = -u[:, 0] - u[:, 1] * d
+        else: x = -np.linalg.solve(H, r.ravel())
+        x = np.clip(x.reshape(n, 7), -.3 * size, .3 * size); M = np.stack([exp7(x[i]) @ M[i] for i in range(n)])
         if abs(x).max() < 1e-5 * size: break
-    moved = np.linalg.norm(M[:, :3, 3] - c, axis=1).max(); align.note = f"{len(links) // 2} links, cost {first:.3f} -> {cost:.3f}, moved up to {moved / size:.2f}"
+    moved = np.linalg.norm(M[:, :3, 3] - c, axis=1).max(); align.note = f"{len(links) // 2} links, cost {first:.3f} -> {cost:.3f}, moved up to {moved / size:.2f}"; align.lens = float(np.exp(bend))
     return M if cost < first and moved < 3 * size else None
 
 

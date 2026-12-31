@@ -213,6 +213,7 @@ class Engine:
             if bgr is None: return
             if self.portrait is None: self.portrait = bgr.shape[0] > bgr.shape[1]
             fr = Frame(bgr, self.portrait, item[1], item[0])
+            if len(item) > 2: fr.time = item[2]                      # it waited in line
             self._track(fr)
             self.coach.frame(fr, self.P if fr.T is not None else None)
         except cv2.error:
@@ -289,7 +290,8 @@ class Engine:
                 return
             self.track, self.lost, self.state = tr, 0, "tracking"
             disp = np.median(np.linalg.norm(tr["px"] - tr["start"], axis=1)); left = len(tr["px"]) / max(tr["n0"], 1)
-            self.request = bool(disp > .055 * LONG or left < .6)
+            gone = np.linalg.norm(np.linalg.inv(tr["T"])[:3, 3]) / max(float(np.median(tr["p3"][:, 2])), 1e-6)
+            self.request = bool(angle(tr["T"][:3, :3]) > self.apart or gone > self.apart / 55 or len(tr["px"]) < 32) if self.apart else bool(disp > .055 * LONG or left < .6)
             fr.T, fr.ref, fr.n, fr.left, fr.turn = tr["T"], ref, len(tr["px"]), left, angle(tr["T"][:3, :3])
             P = self.P = rigid(ref.M @ np.linalg.inv(tr["T"]))
         self.emit("pose", dict(m=P, f=float(f), w=W, h=H, t=fr.meta.get("t")))
@@ -637,7 +639,7 @@ class Engine:
         idle = self.arrive and time.time() - self.arrive[-1] > 3
         return len(self.kfs) >= 2 and (self.asked or self.wanted or (idle and len(self.kfs) - self.done_at >= min(3, len(self.kfs))))
 
-    doing, detail = None, 2.4
+    doing, detail, apart = None, 2.4, 0.                             # apart: degrees between keyframes when every picture is looked at in turn; 0 is live
 
     def _measure(self, kfs, epoch):
         """"Best" quality: VGGT measures every keyframe again, five photos at a time. Waits whenever the phone is filming."""
@@ -662,6 +664,54 @@ class Engine:
             for k, d in zip(some, z): self.fine[k.id] = d.astype(np.float32)
             yield min(1., (i + 5) / len(todo))
 
+    def _spread(self, kfs, turn=7, move=.12):
+        """Only the views that turned or moved enough since the one before."""
+        out = [kfs[0]]
+        for k in kfs[1:]:
+            a, b = rigid(out[-1].M), rigid(k.M); d = float(np.median(k.pts[..., 2])) * scale_of(k.M)
+            if angle(a[:3, :3].T @ b[:3, :3]) > turn or np.linalg.norm(a[:3, 3] - b[:3, 3]) > move * d: out.append(k)
+        return out
+
+    def _object(self, kfs, epoch):
+        """Coma: a model of the object that is being scanned. Its views are lined up once more, together with the lens, on copies: the world stays as it is."""
+        o, metre, was = self.coach.thing(), self.coach.metre, kfs; pts, air = np.zeros((0, 9), np.float32), np.zeros((0, 3), np.float32)
+        try:
+            if o and "p" in o:
+                if not fuse.GPU: was = self._spread(kfs)             # a browser is slow: leave out views that hardly differ
+                now = [copy.copy(k) for k in was]; steps = fuse.align(was, lens=True); M = None; p = np.array(o["p"]); r = o["r"]
+                try:
+                    while True: yield .3 * next(steps)
+                except StopIteration as e: M = e.value
+                if M is not None:
+                    g = fuse.align.lens; s = float(np.median([scale_of(m) / scale_of(k.M) for m, k in zip(M, was)]))
+                    for k, m in zip(now, M): k.M, k._w, k.f, k.pts = m, None, k.f * g, k.pts * np.array([1 / g, 1 / g, 1], np.float32)
+                    lock = self.coach.lock; j = min(range(len(was)), key=lambda i: abs(was[i].id - lock["k"].id)) if lock else len(was) // 2
+                    p = (M[j] @ np.linalg.inv(was[j].M) @ np.r_[p, 1.])[:3]; r *= s; metre = metre * s if metre else metre
+                o = dict(o, p=[float(x) for x in p], r=float(r)); steps = fuse.solid(now, p.astype(np.float32), 2.6 * r)
+                while True: yield .3 + .7 * next(steps)
+        except StopIteration as e: pts, air = e.value
+        finally: self.doing = None
+        if len(pts) and all(k.q is None for k in kfs):          # no motion sensors: level it by the largest flat surface around it that faces the cameras
+            mid = np.array(o["p"]); far = pts[np.linalg.norm(pts[:, :3] - mid, axis=1) > 1.3 * o["r"]]; up = np.mean([k.M[:3, 3] for k in kfs], 0) - mid; up /= np.linalg.norm(up)
+            if len(far) > 300:
+                N = far[:, 3:6]; try_ = N[np.random.default_rng(0).choice(len(N), 200)]; try_ = try_[try_ @ up > .3]
+                if len(try_):
+                    y = try_[((N @ try_.T) > .97).sum(0).argmax()]; near = (N @ y) > .94
+                    if near.mean() > .3:
+                        y = N[near].mean(0); y = y / np.linalg.norm(y); v = np.cross(y, [0, 1., 0]); s = np.linalg.norm(v); R = cv2.Rodrigues(v / max(s, 1e-9) * np.arctan2(s, y[1]))[0].astype(np.float32); c = mid.astype(np.float32)
+                        pts = np.c_[(pts[:, :3] - c) @ R.T + c, pts[:, 3:6] @ R.T, pts[:, 6:9]].astype(np.float32); air = ((air - c) @ R.T + c).astype(np.float32)
+            metre = 1.                                          # the phone's height says little without knowing where down is; the network was trained in metres
+        if len(pts):                                            # leave the floor or table it stands on behind: the level surface that runs on past it
+            r = o["r"]; q = pts[:, [0, 2]] - np.array(o["p"])[[0, 2]]; out = np.hypot(*q.T); m = (pts[:, 4] > .85) & (out > 1.15 * r) & (out < 1.8 * r) & (pts[:, 1] < o["p"][1] + .2 * r); y, x = pts[m, 1], np.c_[q[m], np.ones(m.sum())]
+            if len(y) > 300:
+                n, edge = np.histogram(y, 40); n = np.convolve(n, [1, 1, 1], "same"); i = int(n.argmax()); f = np.array([0, 0, (edge[i] + edge[i + 1]) / 2]); near = abs(y - f[2]) < .25 * r
+                for _ in range(4):                              # its slope too, since a mapped floor is never quite level
+                    if near.sum() < 200: break
+                    f = np.linalg.lstsq(x[near], y[near], rcond=None)[0]; near = abs(y - x @ f) < .1 * r
+                if near.sum() > .4 * len(y) and np.hypot(*f[:2]) < .3:
+                    h = (pts[:, 1] - np.c_[q, np.ones(len(q))] @ f) / r; pts = pts[(h > .06) & ~((h < .25) & (pts[:, 4] > .6) & (out > .5 * r)) & ~((h < .5) & (pts[:, 4] > .6) & (out > 1.35 * r))]
+        if epoch == self.epoch: self.emit("object", dict(points=pts, air=air, p=o.get("p") if o else None, r=o.get("r") if o else None, metre=metre))
+
     def finishing(self, detail=None, most=45000):
         detail = detail or self.detail
         with self.lock: kfs, epoch, best = [copy.copy(k) for k in self.kfs], self.epoch, self.best
@@ -680,6 +730,7 @@ class Engine:
                 h, w = k.pts.shape[:2]; z = cv2.resize(self.fine[k.id], (w, h), interpolation=cv2.INTER_LINEAR); m = k.ok_at(w, h) & (k.pts[..., 2] > 0)
                 if m.sum() < 50: continue
                 z = z * np.median(k.pts[..., 2][m] / z[m]); x, y = np.meshgrid((np.arange(w) + .5) * k.wh[0] / w - k.wh[0] / 2, (np.arange(h) + .5) * k.wh[1] / h - k.wh[1] / 2); k.pts = np.stack([x / k.f * z, y / k.f * z, z], -1).astype(np.float32)
+        if want: yield from self._object(kfs, epoch); return
         steps = fuse.align(kfs); M = None
         try:
             while True: yield .3 * next(steps)
@@ -692,25 +743,6 @@ class Engine:
                 for i, k in enumerate(kfs): k.M, k._w = M[i], None
                 self.path = [k.M[:3, 3].tolist() for k in self.kfs]; poses = [(k.id, k.M.copy()) for k in self.kfs]
             self.emit("poses", dict(poses=poses, path=list(self.path), loop=None))
-        if want:
-            o = self.coach.thing(); pts, air = np.zeros((0, 9), np.float32), np.zeros((0, 3), np.float32)
-            try:
-                if o and "p" in o:
-                    steps = fuse.solid(kfs, np.array(o["p"], np.float32), 2.6 * o["r"])
-                    while True: yield .3 + .7 * next(steps)
-            except StopIteration as e: pts, air = e.value
-            finally: self.doing = None
-            if len(pts):                                            # leave the floor or table it stands on behind: the level surface that runs on past it
-                r = o["r"]; q = pts[:, [0, 2]] - np.array(o["p"])[[0, 2]]; out = np.hypot(*q.T); m = (pts[:, 4] > .85) & (out > 1.15 * r) & (out < 1.8 * r) & (pts[:, 1] < o["p"][1] + .2 * r); y, x = pts[m, 1], np.c_[q[m], np.ones(m.sum())]
-                if len(y) > 300:
-                    n, edge = np.histogram(y, 40); n = np.convolve(n, [1, 1, 1], "same"); i = int(n.argmax()); f = np.array([0, 0, (edge[i] + edge[i + 1]) / 2]); near = abs(y - f[2]) < .25 * r
-                    for _ in range(4):                              # its slope too, since a mapped floor is never quite level
-                        if near.sum() < 200: break
-                        f = np.linalg.lstsq(x[near], y[near], rcond=None)[0]; near = abs(y - x @ f) < .1 * r
-                    if near.sum() > .4 * len(y) and np.hypot(*f[:2]) < .3:
-                        h = (pts[:, 1] - np.c_[q, np.ones(len(q))] @ f) / r; pts = pts[(h > .06) & ~((h < .25) & (pts[:, 4] > .6) & (out > .5 * r))]
-            if epoch == self.epoch: self.emit("object", dict(points=pts, air=air, p=o.get("p") if o else None, r=o.get("r") if o else None, metre=self.coach.metre))
-            return
         steps = fuse.finish(kfs, detail=detail, most=most)
         try:
             while True: yield .3 + .7 * next(steps)
