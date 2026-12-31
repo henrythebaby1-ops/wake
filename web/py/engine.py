@@ -313,7 +313,7 @@ class Engine:
         self.used = fr
         if self.ref is not None:
             if self.lost > 2: fr = self._catch_up(fr)
-            elif fr.turn > 22 or fr.left < .4:                 # turning fast: do not skip past the overlap
+            elif (fr.turn > 22 or fr.left < .4) and not (self.apart and self.refused is self.ref):                 # turning fast: do not skip past the overlap
                 ref = self.ref
                 fr = next((g for g in reversed(list(self.recent)) if g.ref is ref and g.turn <= 22 and g.left >= .4 and g.time > ref.time + .05), fr)
         if self.state == "tracking" and self.ref is not None and fr.sharp < .45 * self.sharp:
@@ -456,7 +456,10 @@ class Engine:
 
     def _next_to(self, res, ref, fr):
         """A weaker match will do for a picture taken a moment after the keyframe: the camera cannot have gone far."""
-        if not res or fr.time - ref.time > 1.4: return False
+        if not res: return False
+        # looked at in turn, a view that matches the last one this well is right, however unsure the network is about a plain surface
+        if self.apart and ref is self.ref and res["inliers"] > .55 and res["fit"] > .8 and res["agree"] > .75 and angle(res["T"][:3, :3]) < 30: return True
+        if fr.time - ref.time > 1.4: return False
         T = np.linalg.inv(res["T"]); far = np.linalg.norm(T[:3, 3]) / max(float(np.median(ref.pts[..., 2][ref.ok])) if ref.ok.any() else 1., 1e-6)
         return res["inliers"] > .28 and res["fit"] > .85 and res["agree"] > .4 and res["cmed"] > CONF.get(self.model.key, 1.6) * .75 and angle(T[:3, :3]) < 45 and far < .5
 
@@ -498,7 +501,7 @@ class Engine:
                 if res and S is not None and angle(S.T @ res["T"][:3, :3].T) > 25: continue
                 if self._fits(res, *((.5, .45) if S is not None else (.65, .55))): ref = kf; break
             else:
-                self.misses += 1; return
+                self.misses += 1; self.refused = self.ref; return
         with self.lock:
             if epoch != self.epoch: return
             kf = self._add(fr, ref.M @ np.linalg.inv(res["T"]), res["pts"], res["conf"], feat)
@@ -639,7 +642,7 @@ class Engine:
         idle = self.arrive and time.time() - self.arrive[-1] > 3
         return len(self.kfs) >= 2 and (self.asked or self.wanted or (idle and len(self.kfs) - self.done_at >= min(3, len(self.kfs))))
 
-    doing, detail, apart = None, 2.4, 0.                             # apart: degrees between keyframes when every picture is looked at in turn; 0 is live
+    doing, detail, refused, apart = None, 2.4, None, 0.                             # apart: degrees between keyframes when every picture is looked at in turn; 0 is live
 
     def _measure(self, kfs, epoch):
         """"Best" quality: VGGT measures every keyframe again, five photos at a time. Waits whenever the phone is filming."""
