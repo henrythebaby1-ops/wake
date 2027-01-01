@@ -469,7 +469,7 @@ requestAnimationFrame(frame)
 setInterval(() => { const t = performance.now(); gov.fps = gov.n * 1000 / (t - gov.t); gov.t = t; gov.n = 0; stats(); gov.worst = 0 }, 1000)
 
 // ---------------------------------------------------------------- interface
-const WEB = { fast: { label: 'Dozing', made: 'Fine-tuned', note: 'Quickest updates, less detail.' }, small: { label: 'Wake', made: 'Fine-tuned', note: 'Best balance for walking.' }, smallhd: { label: 'Lucid', made: 'Fine-tuned', note: 'Finer detail, about half the speed.' }, basehd: { label: 'Dreaming', made: 'Original', note: 'Steadier shapes. Walk slowly.' } }
+const WEB = { fast: { label: 'Dozing', made: 'Fine-tuned', note: 'Quickest updates, less detail.' }, small: { label: 'Wake', made: 'Fine-tuned', note: 'Best balance for walking.' }, smallhd: { label: 'Lucid', made: 'Fine-tuned', note: 'Finer detail, about half the speed.' }, basehd: { label: 'Dreaming', made: 'Fine-tuned', note: 'Steadier shapes. Walk slowly.' } }
 const BLURB = { fast: 'Quickest updates, less detail.', small: 'Best balance for walking.', smallhd: 'Finer detail, about half the speed.', base: 'Steadier shapes, about half the speed.', basehd: 'Finest shapes. Move slowly.', full: 'Best geometry. Move slowly.' }
 let S = {}, hint = null
 function toast(m) { $('toast').textContent = m; clearTimeout(hint); hint = setTimeout(() => $('toast').textContent = '', 4500) }
