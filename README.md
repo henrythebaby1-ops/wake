@@ -94,7 +94,7 @@ Everything can be done from the keyboard: `Tab` to move between controls, arrow 
 | **Wake** (default) | DuneMASt3R small, fine-tuned | Walking around rooms |
 | **Dozing** | The same, smaller pictures | Quickest updates, less detail |
 | **Lucid** | The same, larger pictures | Finer detail, about half the speed |
-| **Dreaming** | DuneMASt3R base, original | Steadier shapes. Walk slowly |
+| **Dreaming** | DuneMASt3R base, fine-tuned | Steadier shapes. Walk slowly |
 | **Null** (Mac only) | Full MASt3R, original | The most exact and the slowest |
 | **Sleepwalk**, beta (Mac only) | Wake, trained further | Corridors and places full of gaps, such as railings and shelves |
 | Small (Mac only) | DuneMASt3R small, original | Exact paths in long corridors |
@@ -114,6 +114,21 @@ Wake's small model was trained for 1,200 more steps, in three rounds, on [TUM RG
 It learned from room-sized recordings, so the original is still better in the long corridor. The two test rooms come from the same collection as part of the training data, filmed with similar cameras. These path tests are single runs.
 
 On a longer, harder real walk (14.4 m) results swing from run to run: in repeated runs Wake lost its place between 7% and 65% of the time. An earlier version of this page said 6%, which was one lucky run.
+
+### Dreaming
+
+The base model was trained for 750 steps on the same recordings plus 14 computer-made corridors and places full of gaps. Scores are for places it was never trained on, and the app was run twice per recording.
+
+| | Original | Fine-tuned |
+|---|---|---|
+| Depth error, real office and cabinet, upright pictures | 1.8%, 2.0% | 2.0%, 1.7% |
+| Depth error, two new corridors | 1.6%, 2.2% | 1.4%, 1.6% |
+| Wrong points beside openings, two new corridors | 49%, 50% | 26%, 27% |
+| Path error in the app, hallway | 24 cm, 16 cm | 12 cm, 11 cm |
+| Path error in the app, cabinet | 34 cm, 31 cm | 13 cm, 13 cm |
+| Path error in the app, office | 3.1 cm, 3.1 cm | 3.0 cm, 2.7 cm |
+
+Both versions still lost their place for 13 to 18% of the cabinet recording.
 
 ### Sleepwalk: corridors and gaps
 

@@ -26,7 +26,7 @@ MODELS = {
     "dozing": dict(label="Dozing", net="small", size=(280, 210), patch=14, tuned=TUNE, note="Quickest updates, less detail."),
     "wake": dict(label="Wake", net="small", size=(336, 252), patch=14, tuned=TUNE, note="Best balance for walking."),
     "lucid": dict(label="Lucid", net="small", size=(448, 336), patch=14, tuned=TUNE, note="Finer detail, about half the speed."),
-    "dreaming": dict(label="Dreaming", net="base", size=(448, 336), patch=14, note="Steadier shapes, about half the speed."),
+    "dreaming": dict(label="Dreaming", net="base", size=(448, 336), patch=14, tuned="wake-base-1.safetensors", note="Steadier shapes, about half the speed."),
     "sleepwalk": dict(label="Sleepwalk (beta)", net="small", size=(336, 252), patch=14, tuned="wake-small-2.safetensors", note="Trained on corridors and places full of gaps."),
     "null": dict(label="Null", net="full", size=(512, 384), patch=16, note="The most exact, and the slowest. Move slowly."),
     # the published models they come from
