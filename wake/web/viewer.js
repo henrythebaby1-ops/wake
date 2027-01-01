@@ -383,6 +383,8 @@ function corners(r) {
   if ($('sleepySay').textContent !== text) $('sleepySay').textContent = text; $('sleepyNow').disabled = !r || r.got < 8 || S.finishing != null
 }
 $('sleepyButton').onclick = () => { $('tools').hidden = true; if (mode === 'test') return toast('Sleepy needs your phone. Go back to the start and choose computer.'); sleepyOn(!sleepy) }; $('sleepyEnd').onclick = () => sleepyOn(false)
+let alone = false, odd = 0                                            // odd: how often the engine has disagreed with the button
+$('people').onclick = () => { if (mode === 'test') return toast('There is nobody in the test walk. Try it with your phone or a video.'); alone = !alone; $('people').setAttribute('aria-pressed', alone); send({ do: 'people', on: alone }); toast(alone ? 'Leaving people out of the world.' : 'People stay in from now on.') }
 $('sleepyNow').onclick = () => { send({ do: 'finish' }); $('sleepyNow').disabled = true }
 $('comaButton').onclick = () => { $('tools').hidden = true; if (mode === 'test') return toast('Coma needs your phone. Go back to the start and choose computer.'); sleepOn(!coma) }; $('comaEnd').onclick = () => sleepOn(false)
 $('comaMake').onclick = () => { if (!orb || S.finishing) return; S.finishing = .01; S.what = 'object'; status(); send({ do: 'object' }); toast(S.behind > 2 ? 'Finishing the last pictures, then making the model.' : 'Making the model. This takes a few seconds.') }
@@ -593,7 +595,7 @@ function handle(d, buf, at) {
     case 'loaded': S.loading = false; S.get = null; got = false; mark(d.model); status(); break
     case 'error': S.loading = false; S.get = null; got = false; toast(d.message); break
     case 'hello': models(d.models, d.want); $('carve').checked = d.carve; $('qr').src = 'qr.svg'; if (!opened) clear(); S = {}; break
-    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, finishing: S.finishing, what: S.what, ...d }; status(); if (coma) { if (d.coma) rounds(d.coma, d.behind); else send({ do: 'coma', on: true }) } if (sleepy) { if (d.room) corners(d.room); else send({ do: 'sleepy', on: true }) } if (d.best) { $('bestrow').hidden = false; $('best').checked = d.best.on; if (!d.best.ready) $('bestnote').textContent = 'VGGT measures everything again when you stop. Takes minutes. First use downloads 3.8 GB.' } if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
+    case 'stats': if (S.fail) break; S = { loading: S.loading && d.model !== d.want, get: got ? S.get : null, finishing: S.finishing, what: S.what, ...d }; status(); if (coma) { if (d.coma) rounds(d.coma, d.behind); else send({ do: 'coma', on: true }) } if (d.people != null && (odd = d.people === alone ? 0 : odd + 1) > 4) { odd = 0; alone = d.people; $('people').setAttribute('aria-pressed', alone) } if (sleepy) { if (d.room) corners(d.room); else send({ do: 'sleepy', on: true }) } if (d.best) { $('bestrow').hidden = false; $('best').checked = d.best.on; if (!d.best.ready) $('bestnote').textContent = 'VGGT measures everything again when you stop. Takes minutes. First use downloads 3.8 GB.' } if (d.phone && !seen) { seen = true; $('pair').close() } if (!d.phone && !seen && !dismissed && d.model && !d.keyframes && !$('pair').open) $('pair').showModal()
   }
 }
 let ws, engine; const send = d => engine ? engine.send(d) : ws?.readyState === 1 && ws.send(JSON.stringify(d))

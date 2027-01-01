@@ -36,11 +36,11 @@ phone = (web / "phone.html").read_text()
 for a, b in (('<html lang="en">', '<html lang="en" data-web>'), ('"logo.svg"', '"web/logo.svg"'), ('"apple.png"', '"web/icons/apple.png"')):
     assert a in phone; phone = phone.replace(a, b)
 (out / "phone.html").write_text(phone)
-for f in ("engine.py", "wire.py", "fuse.py", "weave.py", "room.py", "coach.py"): shutil.copy(web.parent / f, out / "web/py" / f)
+for f in ("engine.py", "wire.py", "fuse.py", "weave.py", "room.py", "people.py", "coach.py"): shutil.copy(web.parent / f, out / "web/py" / f)
 for src, name in zip(map(Path, sys.argv[4:]), ("small", "base")):      # 230 and 300 MB; fetched only when someone maps
     to = out / "model" / name; to.mkdir(parents=True, exist_ok=True)
     for f in [*src.glob("weights.[0-9][0-9]"), src / "model.json"]: shutil.copy(f, to / f.name)
-    (out / "model/NOTICE.txt").write_text(NOTICE)
+    (out / "model/NOTICE.txt").write_text(NOTICE); shutil.copy(web.parent / "people.onnx", out / "model/people.onnx")
 (out / ".nojekyll").touch()
 files = sorted(f for f in out.rglob("*") if f.is_file() and "model" not in f.relative_to(out).parts and f.name not in ("sw.js", ".nojekyll") and not f.name.startswith("_") and ".git" not in f.parts)
 version = hashlib.sha256(b"".join(f.read_bytes() for f in files)).hexdigest()[:12]
