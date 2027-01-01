@@ -44,14 +44,28 @@
     <h2>Half Awake</h2>
     <p class="keys">Look around real streets, or turn with your phone to make a view. <a href="half">Open Half Awake</a></p>
   </section>
-  <section>
-    <h2>Performance</h2>
+  <details>
+    <summary>Controls</summary>
+    <dl id="keys">
+      <dt>Look around</dt><dd>Drag, <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dd>
+      <dt>Zoom</dt><dd>Scroll, <kbd>+</kbd> <kbd>-</kbd></dd>
+      <dt>Slide</dt><dd>Right-drag</dd>
+      <dt>Pick a viewpoint</dt><dd><kbd>1</kbd> to <kbd>5</kbd></dd>
+      <dt>Move</dt><dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd>
+      <dt>Down and up</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd>
+      <dt>Run, jump in Walk</dt><dd><kbd>Shift</kbd> <kbd>Space</kbd></dd>
+      <dt>Orbit a surface</dt><dd>Double-click</dd>
+      <dt>Look behind</dt><dd><kbd>B</kbd></dd>
+      <dt>Scan grid</dt><dd><kbd>G</kbd></dd>
+      <dt>Full screen</dt><dd><kbd>F</kbd></dd>
+      <dt>Sound</dt><dd><kbd>M</kbd></dd>
+      <dt>Pause a replay</dt><dd><kbd>Space</kbd></dd>
+    </dl>
+  </details>
+  <details>
+    <summary>Performance</summary>
     <dl id="stats"></dl>
-  </section>
-  <section>
-    <h2>Controls</h2>
-    <p class="keys" id="keys">Drag or use the arrow keys to look around. Scroll or press <kbd>+</kbd><kbd>-</kbd> to zoom, right-drag to slide. <kbd>1</kbd> to <kbd>5</kbd> pick a viewpoint. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd><kbd>E</kbd> go down and up. In <b>Walk</b> the arrow keys move too, the mouse looks, <kbd>Shift</kbd> runs and <kbd>Space</kbd> jumps. <kbd>G</kbd> shows the scan grid, <kbd>B</kbd> looks behind, <kbd>F</kbd> fills the screen, <kbd>M</kbd> turns sound on or off, <kbd>Space</kbd> pauses a replay. Double-click a surface to orbit it.</p>
-  </section>
+  </details>
 </aside>
 
 <img id="polished" alt="" aria-hidden="true">
@@ -74,21 +88,26 @@
     <button role="radio" data-mode="free" title="Move the view yourself" aria-checked="false">Free</button>
     <button role="radio" data-mode="walk" title="Walk through it like a game, with W A S D" aria-checked="false">Walk</button>
   </div>
+  <div id="acts">
   <button id="finish" aria-pressed="false" hidden>Realistic</button>
   <button id="gps" aria-pressed="false">GPS</button>
   <button id="sound" aria-pressed="false">Sound</button>
   <button id="replay" aria-pressed="false">Replay</button>
   <button id="toolsButton" aria-expanded="false" aria-controls="tools">Tools</button>
+  </div>
 </div>
 <section id="tools" aria-label="Tools" hidden>
-  <div><button id="behind" aria-pressed="false">Look behind</button><small>See what the phone has already passed.</small></div>
+  <h3>Scan</h3>
+  <div><button id="sleepyButton" aria-pressed="false">Sleepy</button><small>Scan a whole room by turning around in it.</small></div>
+  <div><button id="comaButton" aria-pressed="false">Coma</button><small>Scan one object and download it as a 3D file.</small></div>
+  <div><button id="scan" aria-pressed="false">Scan an object</button><small>Click something in the world to cut it out.</small></div>
+  <h3>See and fix the world</h3>
   <div><button id="mapButton">Map</button><small>A floor plan. Name places and get arrows to them.</small></div>
-  <div><button id="comaButton" aria-pressed="false">Coma</button><small>Walk around one object with your phone, then download it as a 3D file.</small></div>
-  <div><button id="sleepyButton" aria-pressed="false">Sleepy</button><small>Turn around once in a room. Wake puts floor, walls and ceiling together.</small></div>
-  <div><button id="people" aria-pressed="false">Remove people</button><small>AI finds people and leaves them out. Gaps are filled from other views.</small></div>
-  <div><button id="scan" aria-pressed="false">Scan an object</button><small>Click something to turn it into a model you can change.</small></div>
-  <div><button id="guess" aria-pressed="false" hidden>Guess missing</button><small>AI paints in what the camera never saw.</small></div>
+  <div><button id="behind" aria-pressed="false">Look behind</button><small>See what the phone has passed.</small></div>
+  <div><button id="people" aria-pressed="false">Remove people</button><small>Leaves people out and closes the gaps.</small></div>
   <div><button id="polish" aria-pressed="false" hidden>Polish</button><small>Sharpens the view while you hold it still. Difix by NVIDIA, for research and evaluation only.</small></div>
+  <div><button id="guess" aria-pressed="false" hidden>Guess missing</button><small>AI paints in what the camera never saw.</small></div>
+  <h3>More</h3>
   <div><button id="make" onclick="location.href='insomnia'">Make a model</button><small>From words, a picture or a CAD file.</small></div>
   <div><button id="install" hidden>Install Wake</button><small>Opens in its own window, like an app.</small></div>
 </section>

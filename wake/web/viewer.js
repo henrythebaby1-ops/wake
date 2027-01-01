@@ -494,7 +494,7 @@ function models(list, want) {
 for (const b of $('modes').children) tick(b, b.dataset.mode === rig.mode)
 const mark = k => { for (const b of $('models').children) tick(b, b.dataset.key === k) }
 $('modes').onclick = e => e.target.dataset.mode && setMode(e.target.dataset.mode); $('behind').onclick = () => behind(!rig.behind)
-$('more').onclick = () => { const p = $('panel'); p.hidden = !p.hidden; if (!p.hidden) p.scrollTop = 0; $('more').setAttribute('aria-expanded', !p.hidden); stats() }
+$('more').onclick = () => { const p = $('panel'); p.hidden = !p.hidden; $('toast').textContent = ''; if (!p.hidden) p.scrollTop = 0; $('more').setAttribute('aria-expanded', !p.hidden); stats() }
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('panel').hidden && !$('pair').open) { $('more').click(); $('more').focus() } })
 $('cutaway').onchange = e => U.open.value = +e.target.checked
 $('size').oninput = e => U.size.value = +e.target.value; $('carve').onchange = e => send({ do: 'carve', on: e.target.checked })
@@ -531,12 +531,12 @@ async function unpack(f) {
 let reel = null
 $('film').onclick = $('emptyFilm').onclick = () => $('file').click(); $('emptyConnect').onclick = () => $('connect').click()
 const tools = on => { $('tools').hidden = !on; $('toolsButton').setAttribute('aria-expanded', on) }
-$('toolsButton').onclick = () => { tools($('tools').hidden); if (!$('tools').hidden) { if (!$('panel').hidden) $('more').click(); $('tools').querySelector('button:not([hidden])').focus({ focusVisible: false }) } }
+$('toolsButton').onclick = () => { tools($('tools').hidden); $('toast').textContent = ''; if (!$('tools').hidden) { if (!$('panel').hidden) $('more').click(); $('tools').querySelector('button:not([hidden])').focus({ focusVisible: false }) } }
 $('tools').addEventListener('click', e => { if (e.target.closest('button')) tools(false) })
 addEventListener('pointerdown', e => { if (!e.target.closest?.('#tools,#toolsButton')) tools(false) }, true)
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('tools').hidden) { tools(false); $('toolsButton').focus() } })
 let greeted = false; try { greeted = localStorage.greeted === '1' } catch {}
-const greet = () => { if (greeted) return; greeted = true; try { localStorage.greeted = '1' } catch {} toast('Drag to look around. Scroll to zoom.') }
+const greet = () => { if (greeted) return; greeted = true; try { localStorage.greeted = '1' } catch {} toast(`Drag to look around. ${matchMedia('(pointer:coarse)').matches ? 'Pinch' : 'Scroll'} to zoom.`) }
 $('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; if (f && (!chunks.size || confirm('Opening a video starts a new world. Save this one first if you want to keep it.'))) film(f) }
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const w = [...e.dataTransfer.files].find(f => f.name.endsWith('.wake')); if (w) return unpack(w); const f = [...e.dataTransfer.files].find(f => f.type.startsWith('video/')); if (!f || (replay && mode !== 'computer')) return; if (!chunks.size || confirm('Opening a video starts a new world. Save this one first if you want to keep it.')) film(f) })
 async function film(file) {
