@@ -40,8 +40,15 @@ class Model:
 model.Model = Model
 sys.modules["wake.model"] = model
 
+from wake import people  # noqa: E402
 from wake.engine import Engine  # noqa: E402
 from wake.wire import messages  # noqa: E402
+
+
+def chance(rgb): h, w = rgb.shape[:2]; return np.asarray(run_sync(js.wakePeople(to_js(np.ascontiguousarray(rgb, np.float32).reshape(-1)), h, w)).to_py(), np.float32).reshape(h, w)
+
+
+people.chance = chance
 
 
 def emit(kind, p):
@@ -129,6 +136,7 @@ def command(do, on=None):
     if do == "reset": line.clear(); engine.reset()
     elif do == "finish": engine.asked = True
     elif do == "coma": engine.coach.focus(on)
+    elif do == "people": engine.alone = engine.sweep = bool(on)
     elif do == "sleepy": engine.coach.nod(on)
     elif do == "object": engine.wanted = True
     elif do == "carve": engine.carve = bool(on)

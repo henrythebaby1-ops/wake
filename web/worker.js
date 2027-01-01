@@ -1,5 +1,6 @@
 // Runs the mapping engine (Python, through Pyodide) and the neural network (WebGPU) off the page.
 import { openGPU, Net } from './nn.js'
+const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/'
 const PY = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/', tell = (type, d = {}) => postMessage({ type, ...d })
 let app, busy = false, frames = 0
 
@@ -34,7 +35,7 @@ async function start({ model, py }) {
   const python = (async () => {
     const { loadPyodide } = await import(PY + 'pyodide.mjs'), p = await loadPyodide({ indexURL: PY }); await p.loadPackage(['numpy', 'opencv-python'], { messageCallback: () => {} })
     p.FS.mkdirTree('/app/wake'); p.FS.writeFile('/app/wake/__init__.py', '')
-    for (const [to, from] of [['wake/engine.py', py.engine], ['wake/wire.py', py.wire], ['wake/fuse.py', py.fuse], ['wake/weave.py', py.weave], ['wake/room.py', py.room], ['wake/coach.py', py.coach], ['web.py', py.web]]) { const r = await fetch(from); if (!r.ok) throw Error(from); p.FS.writeFile('/app/' + to, await r.text()) }
+    for (const [to, from] of [['wake/engine.py', py.engine], ['wake/wire.py', py.wire], ['wake/fuse.py', py.fuse], ['wake/weave.py', py.weave], ['wake/room.py', py.room], ['wake/people.py', py.people], ['wake/coach.py', py.coach], ['web.py', py.web]]) { const r = await fetch(from); if (!r.ok) throw Error(from); p.FS.writeFile('/app/' + to, await r.text()) }
     p.runPython('import sys; sys.path.insert(0, "/app")'); return p
   })()
   const first = weights(model + 'small/', progress); first.catch(() => {}); const p = await python; let net = null, now = '', early = first
@@ -42,6 +43,11 @@ async function start({ model, py }) {
     const [dir, grid] = MODELS[key]; self.wakeGrid = grid; if (now === dir) return
     const [spec, raw] = await (dir === 'small' && early || weights(`${model}${dir}/`, progress)); early = null; net?.dev.destroy(); const dev = await openGPU(); if (!dev) throw Error('no graphics device')
     dev.lost.then(i => i.reason !== 'destroyed' && tell('fail', { why: 'lost' })); net = self.wakeNet = new Net(dev, spec.index, raw); now = dir
+  }
+  let finder = null                                              // finds people, only fetched when someone asks for it
+  self.wakePeople = async (rgb, h, w) => {
+    finder ||= (async () => { const o = await import(ORT + 'ort.wasm.min.mjs'); o.env.wasm.wasmPaths = ORT; o.env.wasm.numThreads = 1; return [o, await o.InferenceSession.create(new Uint8Array(await (await fetch(model + 'people.onnx')).arrayBuffer()))] })(); finder.catch(() => { finder = null })
+    const [o, s] = await finder; return (await s.run({ picture: new o.Tensor('float32', rgb, [h, w, 3]) })).person.data
   }
   self.wakeEmit = m => typeof m === 'string' ? postMessage(m) : postMessage(m.buffer, [m.buffer])
   app = p.pyimport('web'); await app.load.callPromising(); tell('ready'); setInterval(() => tell('stats', { json: app.stats() }), 500)

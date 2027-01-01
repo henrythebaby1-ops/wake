@@ -21,7 +21,7 @@ import mlx.core as mx
 import numpy as np
 import psutil
 
-from . import fuse
+from . import fuse, people
 from .coach import Coach
 from .model import CACHE, MODELS, Model
 
@@ -145,7 +145,7 @@ class Engine:
         self.inbox = None
         self.orb = cv2.ORB_create(900, fastThreshold=10)
         self.bf = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
-        self.carve = True
+        self.carve = True; self.alone, self.sweep = False, False           # alone: leave people out; sweep: look through the pictures so far
         self.proc = psutil.Process()
         self.times, self.ttimes, self.arrive = deque(maxlen=20), deque(maxlen=40), deque(maxlen=60)
         self.epoch, self.recall, self.used = 0, None, None; self.coach = Coach(self)
@@ -190,7 +190,7 @@ class Engine:
                     model_ms=round(float(np.median(self.times))) if self.times else None,
                     track_ms=round(float(np.median(self.ttimes)), 1) if self.ttimes else None,
                     fps=round(sum(now - t < 2 for t in list(self.arrive)) / 2, 1),
-                    keyframes=len(self.kfs), points=int(self.points), loops=self.loops, coma=self.coach.thing(), room=self.coach.room(),
+                    keyframes=len(self.kfs), points=int(self.points), loops=self.loops, coma=self.coach.thing(), people=self.alone, room=self.coach.room(),
                     gpu_gb=round((mx.get_active_memory() + mx.get_cache_memory()) / 1e9, 2),
                     ram_gb=round(self.proc.memory_info().rss / 1e9, 2),
                     free_gb=round(psutil.virtual_memory().available / 1e9, 1))
@@ -319,6 +319,7 @@ class Engine:
     def _map_next(self):
         """Map one frame if there is one worth mapping."""
         self._ensure_model()
+        if self.sweep: self.sweep = False; self._clear_people(); return True
         fr = self.latest
         if self.model is None or fr is None or not self._wanted(): return False
         self.used = fr
@@ -558,6 +559,8 @@ class Engine:
         bend = abs(cv2.Laplacian(inv, cv2.CV_32F, ksize=1)) * z    # zero on planes, large at silhouettes
         edge = cv2.dilate((bend > .035).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
         good = (conf > thr) & ~edge & (z > 1e-2) & np.isfinite(z)
+        who = self._people(fr.rgb(w, h))
+        if who is not None: good &= ~who
         kf = Keyframe(len(self.kfs), fr, self.phi * fr.unit, M, pts.astype(np.float32), good, feat, (m.key, m.portrait))
         if self.kfs: self._steady(kf); M = kf.M
         fm = kf.f * w / fr.gray.shape[1]
@@ -587,6 +590,30 @@ class Engine:
         for old in self.kfs[-60:-40]: old.feat = None              # re-encoded from its image if ever needed again
         self.emit("chunk", dict(kf=kf, hidden=None))
         return kf
+
+    def _people(self, rgb):
+        """Where people are in a picture, or None."""
+        if not self.alone: return None
+        try: return people.mask(rgb)
+        except Exception: traceback.print_exc(); self.alone = False; self.emit("error", "Wake could not load its people detector."); return None
+
+    def _clear_people(self):
+        """Take people out of everything mapped before the button was pressed."""
+        found = 0
+        for k in list(self.kfs):
+            h, w = k.ok.shape; im = cv2.imdecode(np.frombuffer(k.jpg, np.uint8), 1)
+            if im is None: continue
+            who = self._people(cv2.cvtColor(cv2.resize(im, (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB))
+            if not self.alone: return
+            if who is None: continue
+            with self.lock:
+                if k not in self.kfs: return
+                found += 1; k.ok = k.ok & ~who; p = k.shown
+                if len(p):
+                    fm = k.f * w / k.wh[0]; x = np.clip(p[:, 0] / p[:, 2] * fm + w / 2, 0, w - 1).astype(int); y = np.clip(p[:, 1] / p[:, 2] * fm + h / 2, 0, h - 1).astype(int)
+                    self._retire(k, np.flatnonzero(who[y, x] & (k.votes < 2)))
+                if k.kp3 is not None and len(k.kp): g = ~who[np.clip(k.kp[:, 1] * h / k.wh[1], 0, h - 1).astype(int), np.clip(k.kp[:, 0] * w / k.wh[0], 0, w - 1).astype(int)]; k.kp, k.desc, k.kp3 = k.kp[g], k.desc[g], k.kp3[g]
+        if found and len(self.kfs) >= 2: self.asked = True             # and build the finished surface again without them
 
     def _cover(self, kf, good, z, sure, fm, coarse, rgb):
         """Which pixels already exist in the world. Also retires points the new view sees through."""
