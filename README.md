@@ -95,7 +95,7 @@ Everything can be done from the keyboard: `Tab` to move between controls, arrow 
 | **Dozing** | The same, smaller pictures | Quickest updates, less detail |
 | **Lucid** | The same, larger pictures | Finer detail, about half the speed |
 | **Dreaming** | DuneMASt3R base, fine-tuned | Steadier shapes. Walk slowly |
-| **Null** (Mac only) | Full MASt3R, original | The most exact and the slowest |
+| **Null** (Mac only) | Full MASt3R, fine-tuned | The most exact and the slowest |
 | **Sleepwalk**, beta (Mac only) | Wake, trained further | Corridors and places full of gaps, such as railings and shelves |
 | Small (Mac only) | DuneMASt3R small, original | Exact paths in long corridors |
 
@@ -130,20 +130,38 @@ The base model was trained for 750 steps on the same recordings plus 14 computer
 
 Both versions still lost their place for 13 to 18% of the cabinet recording.
 
+### Null
+
+Full MASt3R was trained for 510 steps on the same places. On its own the result judged camera movement worse than the original, so Null is a blend: 30% new, 70% original. Scores are for places it was never trained on, which were also used to pick the blend. The app was run twice per recording.
+
+| | Original | Null |
+|---|---|---|
+| Depth error, place full of gaps | 3.4% | 2.6% |
+| Depth error, real office, sideways and upright pictures | 1.7%, 1.5% | 1.6%, 1.4% |
+| Depth error, cabinet, upright pictures | 1.8% | 1.6% |
+| Camera movement error, hallway | 1.5% | 2.4% |
+| Typical surface error in the app, hallway | 3.8 cm, 3.0 cm | 2.4 cm, 2.5 cm |
+| Path error in the app, hallway | 6.9 cm, 5.4 cm | 5.1 cm, 4.7 cm |
+| Path error in the app, office | 2.5 cm, 2.8 cm | 2.4 cm, 3.4 cm |
+| Path error in the app, cabinet | 5.2 cm, 2.4 cm | 5.2 cm, 5.5 cm |
+
+Both lose their place for about a third of the cabinet recording, because they see fewer views per second.
+
 ### Sleepwalk: corridors and gaps
 
-A fourth round of 750 steps added 14 computer-made places with exact depth: long corridors, railings, open shelves, window openings, table legs and plants. Tested on places it never trained on:
+Two more rounds, 1,650 steps in all, added 14 computer-made places with exact depth: long corridors, railings, open shelves, window openings, table legs and plants. Tested on places it never trained on, with the app run twice per recording:
 
 | | Wake | Sleepwalk |
 |---|---|---|
-| Depth error, new corridor | 2.8% | 2.0% |
-| Depth error, place full of gaps | 5.3% | 4.2% |
-| Points beside an opening that are wrong, new corridor | 46% | 39% |
-| Path error in the app, long hallway (27.5 m), 2 runs each | 41-42 cm | 30 cm |
-| Path error in the app, cabinet (5.6 m), 2 runs each | 10-11 cm | 11-13 cm |
-| Path error in the app, longer real walk (14.4 m), 3 runs each | 75-135 cm | 80-215 cm |
+| Depth error, long hallway | 2.7% | 2.0% |
+| Depth error, place full of gaps | 5.2% | 3.0% |
+| Points beside an opening that are wrong, new corridor | 46% | 36% |
+| Path error in the app, hallway | 37 cm, 41 cm | 20 cm, 21 cm |
+| Path error in the app, office | 7.6 cm, 7.5 cm | 6.8 cm, 6.3 cm |
+| Path error in the app, cabinet | 15 cm, 14 cm | 22 cm, 24 cm |
+| Path error in the app, longer real walk (14.4 m) | 79 cm, 185 cm | 124 cm, 180 cm |
 
-It is not the default because of that last row. In the long hallway the original Small still follows the path best (8 cm, one run).
+It is not the default because of the cabinet recording. A half-and-half blend of the two was tested as well and was still slightly worse there. In the long hallway the original Small still follows the path best (8 cm, one run).
 
 ### Wake Nap: a compact version on Hugging Face
 

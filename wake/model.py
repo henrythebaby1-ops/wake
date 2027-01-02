@@ -27,8 +27,8 @@ MODELS = {
     "wake": dict(label="Wake", net="small", size=(336, 252), patch=14, tuned=TUNE, note="Best balance for walking."),
     "lucid": dict(label="Lucid", net="small", size=(448, 336), patch=14, tuned=TUNE, note="Finer detail, about half the speed."),
     "dreaming": dict(label="Dreaming", net="base", size=(448, 336), patch=14, tuned="wake-base-1.safetensors", note="Steadier shapes, about half the speed."),
-    "sleepwalk": dict(label="Sleepwalk (beta)", net="small", size=(336, 252), patch=14, tuned="wake-small-2.safetensors", note="Trained on corridors and places full of gaps."),
-    "null": dict(label="Null", net="full", size=(512, 384), patch=16, note="The most exact, and the slowest. Move slowly."),
+    "sleepwalk": dict(label="Sleepwalk (beta)", net="small", size=(336, 252), patch=14, tuned="wake-small-3.safetensors", note="Trained on corridors and places full of gaps."),
+    "null": dict(label="Null", net="full", size=(512, 384), patch=16, tuned="wake-full-1.safetensors", note="The most exact, and the slowest. Move slowly."),
     # the published models they come from
     "fast": dict(label="Fast", net="small", size=(280, 210), patch=14),
     "small": dict(label="Small", net="small", size=(336, 252), patch=14, note="Before fine-tuning. Still the most exact in long corridors."),
